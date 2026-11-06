@@ -70,7 +70,7 @@ function makeSprite(p, drop) {
 
 function renderArt(s, p, pop) {
   s.art.innerHTML = penguinSVG({ stage: p.stage, color: p.color, accessory: p.accessory, size: 100, mood: 'idle', id: p.id })
-  s.art.style.setProperty('--s', STAGE_SCALE[p.stage] ?? 0.8)
+  s.el.style.setProperty('--s', STAGE_SCALE[p.stage] ?? 0.8)
   s.el.style.setProperty('--pc', p.color)
   s.stage = p.stage; s.acc = p.accessory; s.color = p.color
   if (pop && !reduced) { s.art.classList.remove('pop'); void s.art.offsetWidth; s.art.classList.add('pop') }
@@ -248,12 +248,14 @@ function updateQR(url) {
 
 function updateFeed(items) {
   const box = $('#feed')
+  let batch = 0
   for (const it of items) {
     if (feedSeen.has(it.id)) continue
     feedSeen.add(it.id)
     if (it.kind === 'join' && phase !== 'quests') continue
     const d = document.createElement('div')
     d.className = 'feed-item'; d.dataset.kind = it.kind; d.textContent = it.text
+    d.style.animationDelay = (batch++ * 0.14) + 's'
     box.appendChild(d)
   }
   const kids = [...box.children]
@@ -340,7 +342,7 @@ function setPhase(p, prev) {
   }
 }
 
-const PODIUM = [{ x: 960, h: 170, col: '#ffd34d', place: '1st' }, { x: 730, h: 120, col: '#dfe8f5', place: '2nd' }, { x: 1190, h: 90, col: '#ffb27a', place: '3rd' }]
+const PODIUM = [{ x: 960, h: 190, col: '#ffd34d', place: '1st' }, { x: 730, h: 150, col: '#dfe8f5', place: '2nd' }, { x: 1190, h: 124, col: '#ffb27a', place: '3rd' }]
 let podiumIds = []
 function layoutFinale() {
   if (!world) return
@@ -352,7 +354,7 @@ function layoutFinale() {
   rest.forEach((p, i) => {
     const s = sprites.get(p.id); if (!s) return
     const r = sp * Math.sqrt(i + 0.6), a = i * 2.39996
-    s.tx = 960 + Math.cos(a) * r * 1.25; s.ty = 640 + Math.sin(a) * r * 0.62
+    s.tx = 960 + Math.cos(a) * r * 1.25; s.ty = 610 + Math.sin(a) * r * 0.6
   })
   podiumIds.forEach((id, i) => { const s = sprites.get(id); if (s) { s.tx = PODIUM[i].x; s.ty = 1080 - PODIUM[i].h + 4 } })
   const total = world.players.length
@@ -433,6 +435,16 @@ function step(dt, now, t) {
       if (Math.abs(dx) > 6) s.face = dx > 0 ? 1 : -1
     }
   }
+  // group meeting spots drift away from crowds so huddles don't pile up
+  if (!fin) for (const g of activeGroups.values()) {
+    const LRg = bs * 2.4
+    for (const o of arr) {
+      if (o.group === g) continue
+      const dx = g.mx - o.x, dy = (g.my - o.y) * 1.6, d2 = dx * dx + dy * dy
+      if (d2 < LRg * LRg && d2 > 0.01) { const d = Math.sqrt(d2), f = ((LRg - d) / LRg) * 22 * dt; g.mx += (dx / d) * f; g.my += (dy / d) * f * 0.6 }
+    }
+    const q = keepOut(clampWalk({ x: g.mx, y: g.my })); g.mx = q.x; g.my = q.y
+  }
   // gentle separation
   if (!fin || now - finaleAt > 0) {
     const minD = bs * (fin ? 0.5 : 0.62), LR = bs * 2.2
@@ -495,7 +507,7 @@ function keepOut(p) {
   if (phase === 'lobby') p.x = Math.min(p.x, 1330)
   else if (phase === 'quests') {
     p.x = Math.min(p.x, 1500)
-    if (p.x < 680 && p.y > 780) p.y = 780
+    if (p.x < 700 && p.y > 740) p.y = 740
   }
   return p
 }

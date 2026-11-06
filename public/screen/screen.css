@@ -90,6 +90,8 @@ body { font-family: var(--display); color: var(--ink); cursor: default; }
   transition: transform .8s cubic-bezier(.34, 1.56, .64, 1); filter: drop-shadow(0 0 14px rgba(255, 211, 77, .9));
 }
 .pg.crowned .pg-crown { transform: translateX(-50%) scale(1) rotate(0deg); }
+.pg.crowned { --s: 1.25 !important; }
+.pg-crown { top: calc(var(--w) * -0.96 * var(--s, 1) - 22px); }
 
 /* ---------------- shared panels */
 .panel-phase { position: absolute; inset: 0; z-index: 6; pointer-events: none; opacity: 0; transition: opacity .6s; }
@@ -121,7 +123,7 @@ body { font-family: var(--display); color: var(--ink); cursor: default; }
 }
 .tick-num.bump { animation: bump .45s cubic-bezier(.34, 1.56, .64, 1); }
 @keyframes bump { 30% { transform: scale(1.35); } }
-.tick-lbl { font-size: 34px; color: var(--muted); font-weight: 500; }
+.tick-lbl { font-size: 34px; color: #d4e2ff; font-weight: 500; text-shadow: 0 2px 0 #0b1a44, 0 0 12px #0b1a44; }
 .qr-card {
   position: absolute; background: #fff; color: #0b1838; border-radius: 32px;
   box-shadow: 0 12px 0 #0b1a44, 0 0 80px rgba(134, 216, 242, .35);
@@ -181,7 +183,7 @@ body { font-family: var(--display); color: var(--ink); cursor: default; }
 .feed-item {
   font-size: 22px; font-weight: 500; padding: 10px 18px; border-radius: 16px;
   background: var(--glass); border: 2px solid var(--glass-line); border-left: 6px solid var(--kc, var(--mint));
-  animation: feedIn .5s cubic-bezier(.34, 1.56, .64, 1);
+  animation: feedIn .5s cubic-bezier(.34, 1.56, .64, 1) backwards;
   transition: opacity .6s, transform .6s;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 600px;
   background: rgba(10, 22, 54, 0.88);
