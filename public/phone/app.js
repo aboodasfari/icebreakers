@@ -588,7 +588,7 @@ const MOCK_PEOPLE = [
   { id: 'p5', name: 'Mei', color: '#f783ac', accessory: 'headphones', stage: 'emperor' },
 ]
 function mockHistory() {
-  const qs = ["What's the best thing you've eaten this year?", 'Tea or coffee — defend your answer', 'Window or aisle seat?', 'If you could time travel once, where to?']
+  const qs = ["Is a taco a sandwich? Settle it.", 'Which fruit has the worst personality?', 'What do pigeons gossip about?', 'Penguins unionise. What are their demands?']
   return [[0], [1, 2], [3], [2]].map((ix, i) => ({ at: Date.now() - (4 - i) * 20000, question: qs[i], photo: mockPhoto(i * 80, ['🤳', '😄', '🧊', '🌮'][i]), partners: ix.map((k) => MOCK_PEOPLE[k]) }))
 }
 function mockMe(over = {}) {
@@ -599,7 +599,7 @@ function mockGroup(n = 2) {
   const me = mockState?.me || mockMe()
   return {
     id: 'g' + Math.random().toString(36).slice(2, 6), memberIds: [me.id, ...others.map((o) => o.id)],
-    quest: n > 2 ? 'If you could time travel once, where to?' : 'Tea or coffee — defend your answer',
+    quest: n > 2 ? 'Penguins unionise. What are their demands?' : 'Which fruit has the worst personality?',
     tier: n > 2 ? 3 : 2, color: ['#8f6bff', '#ff5d8f', '#13b3a0', '#ff8a1c', '#3f7dff'][(Math.random() * 5) | 0], emoji: EMOJI[1 + ((Math.random() * 7) | 0)],
     createdAt: Date.now(),
     members: [{ id: me.id, name: me.name, color: me.color, accessory: me.accessory, stage: me.stage }, ...others],
@@ -619,9 +619,9 @@ function mockInit(kind) {
       if (kind === 'camera') setTimeout(openCamera, 600)
       return { ...base, status: 'quest', group: g, canSkipAt: Date.now() + (kind === 'trio' ? -1 : 6000) }
     }
-    case 'levelup': return { ...base, event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'chick', quest: 'Window or aisle seat?' } }
-    case 'emperor': return { ...base, me: mockMe({ xp: 5, stage: 'emperor', questsDone: 5 }), event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'emperor', quest: 'Best taco filling?' } }
-    case 'xp': return { ...base, me: mockMe({ xp: 4, stage: 'fluffy', questsDone: 4 }), event: { kind: 'completed', xpGained: 1, leveledUp: false, newStage: 'fluffy', quest: 'Best taco filling?' } }
+    case 'levelup': return { ...base, event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'chick', quest: 'What do pigeons gossip about?' } }
+    case 'emperor': return { ...base, me: mockMe({ xp: 5, stage: 'emperor', questsDone: 5 }), event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'emperor', quest: 'Is cereal a soup?' } }
+    case 'xp': return { ...base, me: mockMe({ xp: 4, stage: 'fluffy', questsDone: 4 }), event: { kind: 'completed', xpGained: 1, leveledUp: false, newStage: 'fluffy', quest: 'Is cereal a soup?' } }
     case 'ended': return { ...base, phase: 'finale', endsAt: null, status: 'ended', me: mockMe({ xp: 4, stage: 'fluffy', questsDone: 4, history: mockHistory() }) }
     case 'offline': setOnline(false); return base
     default: return base

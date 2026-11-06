@@ -23,7 +23,7 @@ const COLORS = ['#ff8a3d', '#5cf2b0', '#a77bff', '#ff6fae', '#ffd34d', '#4fc3ff'
 const ACC = ['scarf', 'beanie', 'bowtie', 'glasses', 'flower', 'headphones']
 const GCOL = ['#ff5d73', '#ffb020', '#36e0a0', '#3fa9ff', '#b56bff', '#ff7ad9', '#f2f24a', '#3ff0f0', '#ff8f40', '#8cff5a']
 const GEMO = ['🐧', '🌮', '🍵', '🧊', '🐟', '⭐', '🎩', '🌈', '🍕', '🎈']
-const QUESTS = ['Tea or coffee — defend your answer', 'What’s your hidden talent?', 'Best snack of all time?', 'Where would you teleport right now?', 'What song is stuck in your head?', 'Cats, dogs or penguins?', 'Most-used emoji?']
+const QUESTS = ['Is a taco a sandwich?', 'Is cereal a soup?', 'What do pigeons gossip about?', 'Penguins unionise. Demands?', 'Which fruit has the worst personality?', 'Which household object is secretly evil?', 'Rename the days of the week.']
 const stageFor = (xp) => xp >= 5 ? 'emperor' : xp >= 3 ? 'fluffy' : xp >= 2 ? 'chick' : xp >= 1 ? 'cracked' : 'egg'
 const pick = (a) => a[Math.floor(Math.random() * a.length)]
 
