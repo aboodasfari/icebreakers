@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Penguin Party — Big Screen</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/screen/screen.css">
+<script src="/vendor/qrcode.js"></script>
+</head>
+<body>
+<div id="stage" data-phase="lobby">
+  <canvas id="bg"></canvas>
+  <svg id="links" viewBox="0 0 1920 1080" preserveAspectRatio="none"></svg>
+  <div id="spots"></div>
+  <div id="podium"></div>
+  <div id="colony"></div>
+  <canvas id="fx"></canvas>
+
+  <!-- lobby -->
+  <section id="lobby" class="panel-phase">
+    <div class="title-wrap">
+      <h1 class="title"><span class="t1">Penguin</span> <span class="t2">Party</span></h1>
+      <p class="subtitle">Scan to hatch your penguin 🥚</p>
+      <div class="ticker"><span class="tick-num" id="lobbyCount">0</span><span class="tick-lbl" id="lobbyLbl">penguins waiting to hatch</span></div>
+    </div>
+    <div class="qr-card big">
+      <div class="qr" id="qrBig"></div>
+      <div class="qr-url" id="urlBig"></div>
+    </div>
+  </section>
+
+  <!-- quests HUD -->
+  <section id="hud" class="panel-phase">
+    <div class="brand"><span class="t1">Penguin</span> <span class="t2">Party</span></div>
+    <div class="objective">Get matched on your phone · find your partner · finish side quests to <b>level up</b></div>
+    <div class="stat-chip"><span id="connCount">0</span> connections made</div>
+    <div class="timer">
+      <svg viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="52"/><circle class="ring" id="ring" cx="60" cy="60" r="52" pathLength="1"/></svg>
+      <div class="timer-txt" id="timerTxt">3:00</div>
+    </div>
+    <div class="board glass"><h3>Top penguins</h3><ol id="board"></ol></div>
+    <div class="feed" id="feed"></div>
+    <div class="qr-card small">
+      <div class="qr" id="qrSmall"></div>
+      <div class="qr-hint">Late? Scan to join</div>
+    </div>
+  </section>
+
+  <!-- finale -->
+  <section id="finale" class="panel-phase">
+    <div class="headline" id="headline"></div>
+    <div class="subhead">What a colony. Thanks for partying! 🐧</div>
+  </section>
+
+  <div id="banner"></div>
+  <div class="keys" id="keys"></div>
+  <button class="sound-chip" id="soundChip">🔈 Click to enable sound</button>
+  <div class="conn" id="conn">Reconnecting…</div>
+</div>
+<script type="module" src="/screen/main.js"></script>
+</body>
+</html>
