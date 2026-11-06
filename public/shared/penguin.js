@@ -152,7 +152,7 @@ function stageEgg({ mood }) {
     .map(([x, y, r]) => circle(x, y, r, C.speck)).join('')
   const face = eyes(43, 57, 61, mood === 'happy' ? 2.8 : 2.4, mood === 'happy' ? 'happy' : 'sleep') + cheeks(37, 63, 66, 2.6)
   return {
-    art: `<g class="pp-egg">${twoTone(d, C.shell, C.shellShade, 22, 0.88)}${specks}${face}${line('M32 48 C34 38 39 31 45 27')}</g>`,
+    art: `${twoTone(d, C.shell, C.shellShade, 22, 0.88)}${specks}${face}${line('M32 48 C34 38 39 31 45 27')}`,
     a: { cx: 50, top: 24, headR: 22, eyeY: 61, eyeX1: 43, eyeX2: 57, neckY: 72, neckW: 54 },
   }
 }
@@ -218,7 +218,11 @@ export function penguinSVG({ stage = 'egg', color = '#ff6b9a', accessory: acc, s
   const delay = id != null ? -((hash(id) % 4000) / 1000) : 0
   const accArt = stage === 'cracked' && (acc === 'beanie' || acc === 'headphones') ? '' : accessory(acc, color, a)
   const shadowW = stage === 'emperor' || stage === 'fluffy' ? 30 : 26
-  return `<svg class="pp pp-${stage}" data-mood="${mood}" viewBox="0 0 100 100" width="${size}" height="${size}" style="--pp-d:${delay}s;overflow:visible" aria-hidden="true">${ellipse(50, 93, shadowW, 4.2, 'rgba(6,12,36,.22)', 'class="pp-shadow"')}<g class="pp-body">${art}${accArt}${acc === 'beanie' || acc === 'headphones' ? `<g transform="translate(0 -8)">${crown}</g>` : crown}</g></svg>`
+  const crownArt = acc === 'beanie' || acc === 'headphones' ? `<g transform="translate(0 -8)">${crown}</g>` : crown
+  // Accessories live inside the same animated group as the art so they bob, wobble and sway with it.
+  const inner = `${art}${accArt}${crownArt}`
+  const figure = stage === 'egg' ? `<g class="pp-egg">${inner}</g>` : inner
+  return `<svg class="pp pp-${stage}" data-mood="${mood}" viewBox="0 0 100 100" width="${size}" height="${size}" style="--pp-d:${delay}s;overflow:visible" aria-hidden="true">${ellipse(50, 93, shadowW, 4.2, 'rgba(6,12,36,.22)', 'class="pp-shadow"')}<g class="pp-body">${figure}</g></svg>`
 }
 
 /** Keyframes for blink / bob / wobble / waddle. Inject once: document.head.append(Object.assign(document.createElement('style'), {textContent: penguinCSS})) */
