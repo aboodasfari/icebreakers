@@ -1,4 +1,4 @@
-import { penguinSVG, penguinCSS, STAGES, STAGE_LABEL, STAGE_EMOJI, EMOJI, stageForXp, nextStage } from '../shared/penguin.js'
+import { penguinSVG, penguinCSS, STAGES, STAGE_LABEL, STAGE_EMOJI, EMOJI, stageForXp } from '../shared/penguin.js'
 
 // ---------------------------------------------------------------- utils
 const $ = (s, r = document) => r.querySelector(s)
@@ -24,12 +24,6 @@ function uuid() {
 let myId = store.get('pp.id')
 if (!myId) { myId = uuid(); store.set('pp.id', myId) }
 
-function parseClaim(s) {
-  if (!s) return null
-  const c = s.split('-').map(Number)
-  return c.length === 3 && c.every((n) => Number.isInteger(n) && n >= 0 && n < EMOJI.length) ? c : null
-}
-let pendingClaim = parseClaim(params.get('claim'))
 
 const peng = (o, cls = '') => `<div class="peng ${cls}">${penguinSVG(o)}</div>`
 const article = (w) => (/^[aeiou]/i.test(w) ? 'an' : 'a')
@@ -114,14 +108,14 @@ function connect() {
   } catch { return scheduleReconnect() }
   ws.onopen = () => {
     retry = 0
+    autoJoinSent = false
     setOnline(true)
-    const name = store.get('pp.name')
-    if (name) send({ type: 'join', name })
   }
   ws.onmessage = (e) => {
     let m
     try { m = JSON.parse(e.data) } catch { return }
-    if (m.type === 'you') onYou(m)
+    if (m.type === 'reset') onReset()
+    else if (m.type === 'you') onYou(m)
   }
   ws.onclose = () => { setOnline(false); scheduleReconnect() }
   ws.onerror = () => { try { ws.close() } catch {} }
@@ -137,38 +131,34 @@ document.addEventListener('visibilitychange', () => {
 })
 
 // ---------------------------------------------------------------- state → view
-let entered = []
-let submitting = false
-let qrOpen = false
 let currentKey = null
 let viewEl = null
-let tipIdx = 0
-let lastGroupId = null
+let autoJoinSent = false
 
 function onYou(m) {
-  const prev = you
   you = m
-  if (m.me?.name && m.status !== 'unjoined') store.set('pp.name', m.me.name)
-  // auto re-join if the server forgot us but we have a name
-  if (m.status === 'unjoined' && store.get('pp.name') && !prev) send({ type: 'join', name: store.get('pp.name') })
-
+  if (m.me?.name && m.status !== 'unjoined') { store.set('pp.name', m.me.name); store.set('pp.joined', '1') }
+  // plain reconnect where the server forgot us (e.g. restart): rejoin with the stored name
+  if (m.status === 'unjoined' && store.get('pp.joined') && store.get('pp.name') && !autoJoinSent) {
+    autoJoinSent = true
+    send({ type: 'join', name: store.get('pp.name') })
+  }
+  if (m.status !== 'quest') closeCamera()
   if (m.event?.kind === 'error') onError(m.event.message)
   render()
-  if (m.event?.kind === 'completed') celebrate(m.event)
+  if (m.event?.kind === 'completed') { closeCamera(); celebrate(m.event) }
+}
 
-  if (pendingClaim && m.status !== 'unjoined') {
-    const code = pendingClaim
-    pendingClaim = null
-    history.replaceState(null, '', location.pathname + (MOCK ? `?mock=${MOCK}` : ''))
-    if (m.status === 'quest') { entered = code.slice(); submitting = true; update() }
-    send({ type: 'complete', code })
-    toast(`Checking ${code.map((i) => EMOJI[i]).join('')}…`)
-  }
+function onReset() {
+  store.set('pp.joined', '')
+  autoJoinSent = true
+  closeCamera()
+  dismissCelebration()
 }
 
 function keyFor(y) {
   if (!y) return 'boot'
-  if (y.status === 'quest' && y.group) return 'quest:' + y.group.id
+  if (y.status === 'quest' && y.group) return `quest:${y.group.id}:${y.group.members.map((m) => m.id).join(',')}`
   return y.status
 }
 
@@ -179,13 +169,11 @@ function render() {
   if (key !== currentKey) {
     const prevKey = currentKey
     currentKey = key
-    entered = []
-    submitting = false
-    qrOpen = false
     swap(VIEWS[key.split(':')[0]]?.(you) ?? VIEWS.boot())
-    if (key.startsWith('quest:') && prevKey !== key) { sfx.match(); vibrate([70, 50, 70]) }
+    const newGroup = key.startsWith('quest:') && prevKey?.split(':')[1] !== key.split(':')[1]
+    if (key.startsWith('quest:')) { sfx.match(); vibrate(newGroup ? [70, 50, 70] : 40) }
   }
-  update()
+  tick()
 }
 
 function swap(html) {
@@ -193,7 +181,7 @@ function swap(html) {
   if (viewEl) {
     const old = viewEl
     old.classList.add('leaving')
-    setTimeout(() => old.remove(), 280)
+    setTimeout(() => old.remove(), 200)
   }
   viewEl = document.createElement('section')
   viewEl.className = 'view'
@@ -224,47 +212,27 @@ function luminance(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-// ---------------------------------------------------------------- pieces
-function hud(y) {
-  return `<div class="hud" data-hud>${hudInner(y)}</div>`
-}
-function hudInner(y) {
-  const me = y.me
-  const { stage, next, from, need } = nextStage(me.xp)
-  const pct = next ? ((me.xp - from) / (need - from)) * 100 : 100
-  const right = next ? `<small>${me.xp - from}/${need - from} → ${STAGE_LABEL[next]}</small>` : `<small>max level 👑</small>`
-  return `<div class="hud-me">${peng({ stage, color: me.color, accessory: me.accessory, size: 40, id: me.id })}
-      <div class="hud-meta"><div class="hud-stage"><span>${STAGE_LABEL[stage]}</span>${right}</div>
-      <div class="xpbar ${next ? '' : 'max'}"><i style="--p:${pct}%"></i></div></div></div>
-    ${y.endsAt ? `<div class="timer" data-timer><span class="timer-ring"></span><span data-time>${fmt(y.endsAt - Date.now())}</span></div>` : ''}`
-}
 const fmt = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
-
-const TIPS = [
-  'Every finished quest = <b>+1 XP</b> for everyone in it',
-  'Hatch → Chick → Fluffball → <b>Emperor 👑</b> at 5 XP',
-  'Meet someone new each time — the big screen draws your connections ✨',
-  'Tip: type your partner\'s 3 emojis to finish a quest',
-]
+const timer = (y) => (y.endsAt ? `<div class="timer" data-timer><span data-time>${fmt(y.endsAt - Date.now())}</span></div>` : '')
+const joinNames = (names) => (names.length > 1 ? names.slice(0, -1).join(', ') + ' & ' + names.at(-1) : names[0] || 'your partner')
+const mini = (m, size = 44) => peng({ stage: m.stage, color: m.color, accessory: m.accessory, size, id: m.id, mood: 'happy' })
 
 // ---------------------------------------------------------------- views
 const VIEWS = {
   boot: () => `<div data-cls="v-boot center st">
       ${peng({ stage: 'egg', color: '#2ee6c5', accessory: 'scarf', size: 150, id: 'boot' }, 'peng-hero')}
-      <p>Waddling over to the party<span class="dots"><i>.</i><i>.</i><i>.</i></span></p></div>`,
+      <p><span class="dots"><i>.</i><i>.</i><i>.</i></span></p></div>`,
 
   unjoined: (y) => {
     const me = y.me || {}
     const name = store.get('pp.name') || ''
     return `<div data-cls="v-join center st" style="display:contents"></div>
       <div class="grow"></div>
-      <h1 class="title" style="--i:0">Penguin<span>Party</span></h1>
-      <p class="join-tag" style="--i:1">Meet people. Do side quests. Level up. 🐧</p>
-      <div style="--i:2;position:relative">${peng({ stage: 'egg', color: me.color || '#2ee6c5', accessory: me.accessory || 'scarf', size: 210, id: myId }, 'peng-hero')}<div class="ice"></div></div>
-      <form class="join-form" style="--i:3" data-join>
-        <label for="name">What should we call your penguin?</label>
-        <input id="name" class="field" name="name" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="go" placeholder="Your first name" value="${esc(name)}" required />
-        <button class="btn btn-primary" type="submit">Hatch my egg 🥚</button>
+      <h1 class="title" style="--i:0">Ice<span>breakers</span></h1>
+      <div style="--i:1;position:relative">${peng({ stage: 'egg', color: me.color || '#2ee6c5', accessory: me.accessory || 'scarf', size: 200, id: myId }, 'peng-hero')}<div class="ice"></div></div>
+      <form class="join-form" style="--i:2" data-join>
+        <input id="name" class="field" name="name" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="go" placeholder="Your first name" aria-label="Your first name" value="${esc(name)}" required />
+        <button class="btn btn-primary" type="submit">Join</button>
       </form>
       <div class="grow"></div>`
   },
@@ -273,142 +241,70 @@ const VIEWS = {
     const me = y.me
     return `<div data-cls="v-lobby center st" style="display:contents"></div>
       <div class="grow"></div>
-      <p class="eyebrow" style="--i:0">You're in!</p>
-      <h2 style="--i:1;margin-top:6px">Welcome to the colony</h2>
-      <div style="--i:2;position:relative" data-me-peng>${peng({ stage: me.stage, color: me.color, accessory: me.accessory, size: 200, id: me.id, mood: 'happy' }, 'peng-hero')}<div class="ice"></div></div>
-      <div style="--i:3"><span class="namechip"><span class="dot" style="--c:${esc(me.color)}"></span>${esc(me.name)}</span></div>
-      <p class="fine" style="--i:4;margin-top:8px">Your egg comes with a ${esc(me.accessory || 'scarf')} 💅</p>
-      <div class="grow"></div>
-      <div class="watch" style="--i:5"><span class="big-emoji">👀</span><span><b>Watch the big screen</b> — the game starts soon. Find your egg up there!</span></div>
-      <div class="steps" style="--i:6">
-        <div class="step"><span class="n">🎨</span>Your screen turns a colour — find the person with the same one</div>
-        <div class="step"><span class="n">💬</span>Do the side quest together</div>
-        <div class="step"><span class="n">🔑</span>Type their 3-emoji code to level up</div>
-      </div>`
+      <h1 class="title" style="--i:0">You're in!</h1>
+      <div style="--i:1;position:relative" data-me-peng>${peng({ stage: me.stage, color: me.color, accessory: me.accessory, size: 220, id: me.id, mood: 'happy' }, 'peng-hero')}<div class="ice"></div></div>
+      <div style="--i:2"><span class="namechip"><span class="dot" style="--c:${esc(me.color)}"></span>${esc(me.name)}</span></div>
+      <div class="grow"></div>`
   },
 
   waiting: (y) => {
     const me = y.me
-    return `<div data-cls="v-wait st" style="display:contents"></div>
-      ${hud(y)}
+    return `<div data-cls="v-wait center st" style="display:contents"></div>
+      <div class="topbar">${timer(y)}</div>
       <div class="grow"></div>
       <div class="searching" style="--i:1"><div class="radar"><i></i><i></i><i></i></div>
-        <div class="pp-waddle" data-me-peng>${peng({ stage: me.stage, color: me.color, accessory: me.accessory, size: 190, id: me.id }, 'peng-hero')}</div></div>
-      <h2 class="center" style="--i:2;text-align:center;margin-top:16px">Finding you a partner<span class="dots"><i>.</i><i>.</i><i>.</i></span></h2>
-      <p class="lead" style="--i:3;text-align:center;margin-top:8px">Stay close to the crowd 🐧</p>
-      <div class="tipcard" style="--i:4" data-tip><span>${TIPS[tipIdx % TIPS.length]}</span></div>
-      <div class="stats" style="--i:5" data-stats>${statsInner(me)}</div>
+        <div class="pp-waddle" data-me-peng>${peng({ stage: me.stage, color: me.color, accessory: me.accessory, size: 200, id: me.id }, 'peng-hero')}</div></div>
+      <h2 style="--i:2;margin-top:20px">Finding someone<span class="dots"><i>.</i><i>.</i><i>.</i></span></h2>
       <div class="grow"></div>`
   },
 
   quest: (y) => {
     const g = y.group
     const others = g.members.filter((m) => m.id !== y.me.id)
-    const names = others.map((m) => esc(m.name))
-    const nameStr = names.length > 1 ? names.slice(0, -1).join(', ') + ' & ' + names.at(-1) : names[0] || 'your partner'
-    const stars = '★'.repeat(g.tier) + '☆'.repeat(3 - g.tier)
+    const nameStr = esc(joinNames(others.map((m) => m.name)))
     return `<div data-cls="v-quest st" style="display:contents"></div>
-      ${hud(y)}
+      <div class="topbar" style="--i:0">${timer(y)}</div>
+      <div class="grow"></div>
       <div class="find" style="--i:1">
-        <div class="find-pengs">${others.map((m) => peng({ stage: m.stage, color: m.color, accessory: m.accessory, size: 84, id: m.id, mood: 'happy' })).join('')}</div>
-        <div class="find-text"><div class="eyebrow">Find ${g.emoji}</div><div class="find-name ${nameStr.length > 14 ? 'long' : ''}">${nameStr}</div></div>
+        <div class="eyebrow">Find</div>
+        <div class="find-name ${nameStr.length > 14 ? 'long' : ''}">${nameStr}</div>
+        <div class="find-pengs">${others.map((m) => `<div class="fp">${mini(m, 78)}<span>${esc(m.name)}</span></div>`).join('')}</div>
       </div>
-      <div class="holdup" style="--i:2"><span class="phone">📱</span><span>Hold your phone up! ${others.length > 1 ? 'They have' : 'They have'} this colour + ${g.emoji} too</span></div>
-      <div class="card quest-card" style="--i:3">
-        <div class="eyebrow"><span>Side quest</span><span class="tier">${stars}</span></div>
+      <div class="card quest-card" style="--i:2">
+        <div class="eyebrow">Icebreaker ${g.emoji}</div>
         <div class="quest-text">${esc(g.quest)}</div>
       </div>
-      <div class="card code-card" style="--i:4">
-        <div class="code-row">
-          <div><div class="code-label">Your code</div></div>
-          <div class="mycode">${(y.me.code || []).map((i) => `<span>${EMOJI[i]}</span>`).join('')}</div>
-          <button class="qr-toggle" data-act="qr" aria-expanded="false">QR</button>
-        </div>
-        <div class="qr" data-qr></div>
-        <div class="divider"></div>
-        <div class="enter-head">
-          <div class="code-label">Enter ${others.length > 1 ? 'a partner\u2019s' : 'their'} code</div>
-        </div>
-        <div class="enter-head">
-          <div class="slots" data-slots></div>
-          <button class="back" data-act="back" aria-label="Delete"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M17 9l-6 6M11 9l6 6"/></svg></button>
-        </div>
-        <div class="keypad">${EMOJI.map((e, i) => `<button class="key" data-act="key" data-i="${i}" aria-label="${e}">${e}</button>`).join('')}</div>
-      </div>
-      <div class="skip-row" style="--i:5"><button class="skip" data-act="skip" data-skip disabled>Skip</button></div>`
+      <div class="grow"></div>
+      <button class="btn btn-snap" style="--i:3" data-act="snap">📸 Snap your partner</button>
+      <input type="file" accept="image/*" capture="environment" data-file hidden />
+      <div class="skip-row" style="--i:4"><button class="skip" data-act="skip" data-skip disabled>Skip</button></div>`
   },
 
   ended: (y) => {
     const me = y.me
-    const met = [...new Set(me.partnersMet || [])]
-    return `<div data-cls="v-ended center st" style="display:contents"></div>
-      <div class="grow"></div>
-      <p class="eyebrow" style="--i:0">Time's up!</p>
-      <h1 class="title" style="--i:1;margin-top:6px">What a party</h1>
-      <div style="--i:2;position:relative">${peng({ stage: me.stage, color: me.color, accessory: me.accessory, size: 220, id: me.id, mood: 'happy' }, 'peng-hero')}<div class="ice"></div></div>
-      <div class="final-stage" style="--i:3">${esc(me.name)} the ${STAGE_LABEL[me.stage]} ${STAGE_EMOJI[me.stage]}<small>${me.questsDone} side quest${me.questsDone === 1 ? '' : 's'} · ${me.xp} XP</small></div>
-      <div style="--i:4;margin-top:18px;width:100%">
-        <p class="eyebrow">${met.length ? `Penguins you met · ${met.length}` : 'Next time, go say hi 👋'}</p>
-        <div class="chips">${met.map((n, i) => `<span class="chip" style="--i:${i}">🐧 ${esc(n)}</span>`).join('')}</div>
+    const hist = [...(me.history || [])].reverse()
+    const n = hist.length
+    return `<div data-cls="v-ended st" style="display:contents"></div>
+      <div class="end-head" style="--i:0">
+        ${peng({ stage: me.stage, color: me.color, accessory: me.accessory, size: 120, id: me.id, mood: 'happy' }, 'peng-hero')}
+        <div><div class="eyebrow">${esc(me.name)} the</div><div class="final-stage">${STAGE_LABEL[me.stage]} ${STAGE_EMOJI[me.stage]}</div>
+        <div class="end-count">${n} icebreaker${n === 1 ? '' : 's'}</div></div>
       </div>
-      <p class="lookup" style="--i:5">Look at the big screen 👀</p>
-      <div class="grow"></div>`
+      <div class="hist">${n ? hist.map((h, i) => `<article class="hcard" style="--i:${i + 1}">
+          <img src="${esc(h.photo)}" alt="" loading="lazy" />
+          <div class="hmeta"><div class="hwho">${h.partners.map((p) => mini(p, 36)).join('')}<b>${esc(joinNames(h.partners.map((p) => p.name)))}</b></div>
+          <div class="hq">${esc(h.question)}</div></div>
+        </article>`).join('') : '<p class="lead center" style="--i:1;margin-top:30px">Next time, go say hi 👋</p>'}</div>`
   },
 }
 
-function statsInner(me) {
-  return `<div class="stat"><b>${me.questsDone ?? 0}</b><span>quests</span></div>
-    <div class="stat"><b>${me.xp ?? 0}</b><span>XP</span></div>
-    <div class="stat"><b>${new Set(me.partnersMet || []).size}</b><span>met</span></div>`
-}
-
-// in-place updates for the current view (no re-animation)
-let hudCache = ''
-function update() {
-  if (!viewEl || !you) return
-  const h = viewEl.querySelector('[data-hud]')
-  if (h) {
-    const key = `${you.me.xp}|${you.me.stage}|${!!you.endsAt}`
-    if (h.dataset.k !== key) {
-      if (h.dataset.k) {
-        // animate XP bar instead of redrawing
-        const tmp = document.createElement('div')
-        tmp.innerHTML = hudInner(you)
-        h.querySelector('.hud-me .peng').outerHTML = tmp.querySelector('.hud-me .peng').outerHTML
-        h.querySelector('.hud-stage').outerHTML = tmp.querySelector('.hud-stage').outerHTML
-        const bar = h.querySelector('.xpbar')
-        bar.className = tmp.querySelector('.xpbar').className
-        requestAnimationFrame(() => bar.querySelector('i').style.cssText = tmp.querySelector('.xpbar i').style.cssText)
-      }
-      h.dataset.k = key
-    }
-  }
-  const st = viewEl.querySelector('[data-stats]')
-  if (st) st.innerHTML = statsInner(you.me)
-  const mp = viewEl.querySelector('[data-me-peng] .peng')
-  if (mp && !mp.innerHTML.includes(`pp-${you.me.stage}"`)) {
-    mp.innerHTML = penguinSVG({ stage: you.me.stage, color: you.me.color, accessory: you.me.accessory, size: 190, id: you.me.id })
-  }
-  const slots = viewEl.querySelector('[data-slots]')
-  if (slots) {
-    slots.classList.toggle('busy', submitting)
-    const html = [0, 1, 2].map((i) => `<div class="slot ${entered[i] != null ? 'filled' : i === entered.length ? 'next' : ''}">${entered[i] != null ? `<span>${EMOJI[entered[i]]}</span>` : ''}</div>`).join('')
-    if (slots.dataset.v !== entered.join(',')) { slots.innerHTML = html; slots.dataset.v = entered.join(',') }
-    viewEl.querySelector('[data-act=back]').disabled = !entered.length || submitting
-    viewEl.querySelectorAll('.key').forEach((k) => (k.disabled = submitting))
-  }
-  tick()
-}
-
-// timers: countdown + skip availability, 4×/s
 function tick() {
   if (!viewEl || !you) return
   const t = viewEl.querySelector('[data-timer]')
   if (t && you.endsAt) {
     const left = you.endsAt - Date.now()
     t.querySelector('[data-time]').textContent = fmt(left)
-    t.querySelector('.timer-ring').style.setProperty('--t', `${Math.max(0, Math.min(100, (left / 180000) * 100))}%`)
-    t.classList.toggle('low', left < 30000)
+    t.classList.toggle('low', left < 15000)
   }
   const sk = viewEl.querySelector('[data-skip]')
   if (sk) {
@@ -416,15 +312,10 @@ function tick() {
     const wait = at ? at - Date.now() : null
     const ready = at != null && wait <= 0
     sk.disabled = !ready
-    sk.textContent = ready ? 'Can\u2019t find them? Skip →' : at ? `Skip unlocks in ${Math.ceil(wait / 1000)}s` : 'Skip'
-    sk.parentElement.style.visibility = at ? 'visible' : 'hidden'
+    sk.textContent = ready ? 'Skip →' : at ? `Skip in ${Math.ceil(wait / 1000)}s` : 'Skip'
   }
 }
 setInterval(tick, 250)
-setInterval(() => {
-  const tip = viewEl?.querySelector('[data-tip]')
-  if (tip) { tipIdx++; tip.innerHTML = `<span>${TIPS[tipIdx % TIPS.length]}</span>` }
-}, 4200)
 
 // ---------------------------------------------------------------- interactions
 $('#stage').addEventListener('submit', (e) => {
@@ -437,77 +328,142 @@ $('#stage').addEventListener('submit', (e) => {
   f.name.blur()
   const btn = f.querySelector('button')
   btn.disabled = true
-  btn.textContent = 'Hatching…'
+  btn.textContent = 'Joining…'
   vibrate(20)
+  autoJoinSent = true
   if (!send({ type: 'join', name })) toast('Still connecting — hang tight 🐧')
-  setTimeout(() => { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Hatch my egg 🥚' } }, 4000)
+  setTimeout(() => { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Join' } }, 4000)
 })
 
 $('#stage').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]')
   if (!b || b.disabled) return
   const act = b.dataset.act
-  if (act === 'key') {
-    if (submitting || entered.length >= 3) return
-    const i = +b.dataset.i
-    entered.push(i)
-    sfx.tap(entered.length)
-    vibrate(12)
-    b.classList.add('hit')
-    setTimeout(() => b.classList.remove('hit'), 140)
-    if (entered.length === 3) {
-      submitting = true
-      const code = entered.slice()
-      setTimeout(() => {
-        if (!send({ type: 'complete', code })) { submitting = false; entered = []; update(); toast('Not connected — try again in a sec', true) }
-      }, 180)
-      clearTimeout(submitTimeout)
-      submitTimeout = setTimeout(() => { if (submitting) { submitting = false; entered = []; update() } }, 6000)
-    }
-    update()
-  } else if (act === 'back') {
-    entered.pop()
-    vibrate(8)
-    update()
-  } else if (act === 'qr') {
-    qrOpen = !qrOpen
-    const box = viewEl.querySelector('[data-qr]')
-    if (qrOpen && !box.innerHTML) box.innerHTML = qrSVG() + '<p>Partner scans this with their camera</p>'
-    box.classList.toggle('open', qrOpen)
-    b.setAttribute('aria-expanded', qrOpen)
-    b.textContent = qrOpen ? 'Hide' : 'QR'
-  } else if (act === 'skip') {
+  if (act === 'snap') openCamera()
+  else if (act === 'skip') {
     b.disabled = true
     send({ type: 'skip' })
-    toast('Skipped — finding someone new 🐧')
-  } else if (act === 'dismiss') {
-    dismissCelebration()
   }
 })
-let submitTimeout = null
+$('#stage').addEventListener('change', (e) => {
+  const inp = e.target.closest('[data-file]')
+  if (!inp?.files?.[0]) return
+  const file = inp.files[0]
+  inp.value = ''
+  const img = new Image()
+  img.onload = () => { URL.revokeObjectURL(img.src); showCamera(); preview(encode(img, img.naturalWidth, img.naturalHeight)) }
+  img.onerror = () => toast('Couldn\u2019t read that photo', true)
+  img.src = URL.createObjectURL(file)
+})
+$('#cel').addEventListener('click', (e) => { if (e.target.closest('[data-act=dismiss]')) dismissCelebration() })
 
-function qrSVG() {
+// ---------------------------------------------------------------- camera
+const cam = { stream: null, facing: 'environment', data: null, autoTimer: null, sending: false }
+function camEl() {
+  let el = $('#cam')
+  if (!el) {
+    el = document.createElement('div')
+    el.id = 'cam'
+    el.innerHTML = `<video playsinline muted autoplay></video><img class="cam-shot" alt="" />
+      <div class="cam-top"><button class="cam-round" data-cam="close" aria-label="Close">✕</button><div class="cam-q" data-camq></div></div>
+      <div class="cam-bar cam-live"><span class="cam-side"></span><button class="shutter" data-cam="shoot" aria-label="Take photo"><i></i></button><button class="cam-round" data-cam="flip" aria-label="Flip camera">🔄</button></div>
+      <div class="cam-bar cam-review"><button class="btn btn-ghost" data-cam="retake">Retake</button><button class="btn btn-primary cam-send" data-cam="send"><i class="cam-prog"></i><span>Send ✓</span></button></div>
+      <div class="cam-sending">Sending…</div>`
+    document.body.append(el)
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cam]')
+      if (!b) return
+      const a = b.dataset.cam
+      if (a === 'close') closeCamera()
+      else if (a === 'flip') { cam.facing = cam.facing === 'environment' ? 'user' : 'environment'; startStream() }
+      else if (a === 'shoot') shoot()
+      else if (a === 'retake') { clearTimeout(cam.autoTimer); el.dataset.mode = 'live'; if (!cam.stream) startStream() }
+      else if (a === 'send') sendPhoto()
+    })
+  }
+  return el
+}
+function showCamera() {
+  const el = camEl()
+  el.querySelector('[data-camq]').textContent = you?.group?.quest || ''
+  el.dataset.mode = 'live'
+  el.classList.add('open')
+}
+async function openCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) return fileFallback()
+  showCamera()
+  if (!(await startStream())) { closeCamera(); fileFallback() }
+}
+function fileFallback() { viewEl?.querySelector('[data-file]')?.click() }
+async function startStream() {
+  stopStream()
+  const el = camEl()
   try {
-    const q = qrcode(0, 'M')
-    q.addData(`${location.origin}/?claim=${(you.me.code || []).join('-')}`)
-    q.make()
-    return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true })
-  } catch { return '' }
+    cam.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: cam.facing, width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false })
+  } catch { return false }
+  if (!el.classList.contains('open')) { stopStream(); return false }
+  const v = el.querySelector('video')
+  v.srcObject = cam.stream
+  v.classList.toggle('mirror', cam.facing === 'user')
+  try { await v.play() } catch {}
+  return true
+}
+function stopStream() {
+  cam.stream?.getTracks().forEach((t) => t.stop())
+  cam.stream = null
+}
+function closeCamera() {
+  clearTimeout(cam.autoTimer)
+  stopStream()
+  cam.sending = false
+  const el = $('#cam')
+  if (el) { el.classList.remove('open'); el.querySelector('video').srcObject = null }
+}
+function encode(src, w, h, mirror = false) {
+  const scale = Math.min(1, 480 / Math.max(w, h))
+  const c = document.createElement('canvas')
+  c.width = Math.round(w * scale)
+  c.height = Math.round(h * scale)
+  const ctx = c.getContext('2d')
+  if (mirror) { ctx.translate(c.width, 0); ctx.scale(-1, 1) }
+  ctx.drawImage(src, 0, 0, c.width, c.height)
+  let data = c.toDataURL('image/jpeg', 0.7)
+  if (data.length > 190_000) data = c.toDataURL('image/jpeg', 0.5)
+  return data
+}
+function shoot() {
+  const v = camEl().querySelector('video')
+  if (!v.videoWidth) return
+  sfx.tap(3)
+  vibrate(15)
+  const data = encode(v, v.videoWidth, v.videoHeight, cam.facing === 'user')
+  stopStream()
+  preview(data)
+}
+function preview(data) {
+  const el = camEl()
+  cam.data = data
+  el.querySelector('.cam-shot').src = data
+  el.dataset.mode = 'review'
+  const prog = el.querySelector('.cam-prog')
+  prog.classList.remove('run'); void prog.offsetWidth; prog.classList.add('run')
+  clearTimeout(cam.autoTimer)
+  cam.autoTimer = setTimeout(sendPhoto, 1500)
+}
+function sendPhoto() {
+  clearTimeout(cam.autoTimer)
+  if (!cam.data || cam.sending) return
+  cam.sending = true
+  camEl().dataset.mode = 'sending'
+  if (!send({ type: 'photo', data: cam.data })) { cam.sending = false; camEl().dataset.mode = 'review'; toast('Not connected — try again', true) }
+  setTimeout(() => { if (cam.sending) { cam.sending = false; if ($('#cam')?.dataset.mode === 'sending') $('#cam').dataset.mode = 'review' } }, 8000)
 }
 
 function onError(message) {
-  submitting = false
-  clearTimeout(submitTimeout)
-  const slots = viewEl?.querySelector('[data-slots]')
   sfx.error()
-  vibrate([60, 40, 60, 40, 60])
-  if (slots) {
-    slots.classList.remove('shake')
-    void slots.offsetWidth
-    slots.classList.add('shake')
-    setTimeout(() => { entered = []; update(); slots.classList.remove('shake') }, 520)
-  } else entered = []
-  toast(message || 'Hmm, that code didn\u2019t work', true)
+  vibrate([60, 40, 60])
+  if (cam.sending) { cam.sending = false; closeCamera() }
+  toast(message || 'Hmm, that didn\u2019t work', true)
 }
 
 let toastTimer = null
@@ -517,57 +473,47 @@ function toast(text, err = false) {
   t.classList.toggle('err', err)
   t.classList.add('show')
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2600)
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2400)
 }
 
 // ---------------------------------------------------------------- celebration
 let celTimer = null
 let confettiStop = null
 function celebrate(ev) {
-  submitting = false
-  clearTimeout(submitTimeout)
   const me = you.me
   const big = !!ev.leveledUp
   const newStage = ev.newStage || me.stage
-  const oldStage = big ? stageForXp(Math.max(0, me.xp - (ev.xpGained || 1))) : newStage
-  const fixedOld = oldStage === newStage && big ? STAGES[Math.max(0, STAGES.indexOf(newStage) - 1)] : oldStage
-  const { next, from, need } = nextStage(me.xp)
-  const pct = next ? ((me.xp - from) / (need - from)) * 100 : 100
-  const prevPct = next && me.xp - 1 >= from ? ((me.xp - 1 - from) / (need - from)) * 100 : 0
+  const oldStage = STAGES[Math.max(0, STAGES.indexOf(newStage) - 1)]
   const label = STAGE_LABEL[newStage]
   const sparks = Array.from({ length: big ? 14 : 8 }, (_, i) => {
     const a = (i / (big ? 14 : 8)) * Math.PI * 2 + Math.random() * 0.3
     const r = 110 + Math.random() * 60
-    return `<i class="spark" style="--x:${Math.cos(a) * r}px;--y:${Math.sin(a) * r}px;--c:${PALETTE[i % PALETTE.length]};--dl:${big ? 0.65 : 0.15}s"></i>`
+    return `<i class="spark" style="--x:${Math.cos(a) * r}px;--y:${Math.sin(a) * r}px;--c:${PALETTE[i % PALETTE.length]};--dl:${big ? 0.35 : 0.1}s"></i>`
   }).join('')
   const pOpts = { color: me.color, accessory: me.accessory, size: 240, id: me.id }
   $('#cel').innerHTML = `<div class="cel ${big ? '' : 'small'}" data-act="dismiss">
       <div class="rays"></div><canvas></canvas>
-      <div class="cel-top">${big ? 'LEVEL UP!' : '+1 XP'}</div>
+      <div class="cel-top">${big ? 'LEVEL UP!' : 'Ice broken!'}</div>
       <div class="cel-stagewrap">
-        ${big ? `<div class="cel-old">${penguinSVG({ ...pOpts, stage: fixedOld })}</div><div class="flash"></div>` : ''}
+        ${big ? `<div class="cel-old">${penguinSVG({ ...pOpts, stage: oldStage })}</div><div class="flash"></div>` : ''}
         <div class="cel-new">${penguinSVG({ ...pOpts, stage: newStage, mood: 'happy' })}</div>
         ${sparks}
       </div>
-      <div class="cel-msg">${big ? `You're now ${article(label)} <b>${label}</b> ${STAGE_EMOJI[newStage]}` : 'Quest complete! 🎉'}</div>
-      ${ev.quest ? `<div class="cel-quest">✔ ${esc(ev.quest)}</div>` : ''}
-      <div class="cel-xp"><div class="xpbar ${next ? '' : 'max'}"><i style="--p:${big ? 0 : prevPct}%"></i></div>
-        <small>${next ? `${me.xp - from}/${need - from} XP to ${STAGE_LABEL[next]}` : 'Top of the colony 👑'}</small></div>
+      <div class="cel-msg">${big ? `You're now ${article(label)} <b>${label}</b> ${STAGE_EMOJI[newStage]}` : '+1 🧊'}</div>
     </div>`
   const cel = $('#cel .cel')
-  requestAnimationFrame(() => requestAnimationFrame(() => cel.querySelector('.cel-xp i').style.setProperty('--p', pct + '%')))
   if (big) {
     sfx.whoosh()
     vibrate([30, 60, 30, 60, 30, 120, 200])
-    setTimeout(() => sfx.chime(true), 620)
+    setTimeout(() => sfx.chime(true), 350)
   } else {
     sfx.chime(false)
     vibrate([40, 50, 90])
   }
   confettiStop?.()
-  confettiStop = confetti(cel.querySelector('canvas'), big ? 140 : 60, big ? 650 : 120)
+  confettiStop = confetti(cel.querySelector('canvas'), big ? 140 : 60, big ? 350 : 80)
   clearTimeout(celTimer)
-  celTimer = setTimeout(dismissCelebration, big ? 2900 : 2300)
+  celTimer = setTimeout(dismissCelebration, big ? 1600 : 1200)
 }
 function dismissCelebration() {
   clearTimeout(celTimer)
@@ -616,7 +562,7 @@ function confetti(canvas, count, delay) {
         ctx.restore()
       }
     }
-    if (t - start < 3500) raf = requestAnimationFrame(step)
+    if (t - start < 1800) raf = requestAnimationFrame(step)
   }
   raf = requestAnimationFrame(step)
   return () => cancelAnimationFrame(raf)
@@ -624,40 +570,59 @@ function confetti(canvas, count, delay) {
 
 // ---------------------------------------------------------------- mock harness (?mock=…)
 let mockState = null
+function mockPhoto(hue, label) {
+  const c = document.createElement('canvas')
+  c.width = 480; c.height = 360
+  const x = c.getContext('2d')
+  const g = x.createLinearGradient(0, 0, 480, 360)
+  g.addColorStop(0, `hsl(${hue} 80% 62%)`); g.addColorStop(1, `hsl(${(hue + 50) % 360} 75% 45%)`)
+  x.fillStyle = g; x.fillRect(0, 0, 480, 360)
+  x.font = '140px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'
+  x.fillText(label, 240, 180)
+  return c.toDataURL('image/jpeg', 0.7)
+}
+const MOCK_PEOPLE = [
+  { id: 'p2', name: 'Sam', color: '#2ec4b6', accessory: 'beanie', stage: 'cracked' },
+  { id: 'p3', name: 'Priya', color: '#ffbf3c', accessory: 'flower', stage: 'fluffy' },
+  { id: 'p4', name: 'Jordan', color: '#748ffc', accessory: 'glasses', stage: 'chick' },
+  { id: 'p5', name: 'Mei', color: '#f783ac', accessory: 'headphones', stage: 'emperor' },
+]
+function mockHistory() {
+  const qs = ["What's the best thing you've eaten this year?", 'Tea or coffee — defend your answer', 'Window or aisle seat?', 'If you could time travel once, where to?']
+  return [[0], [1, 2], [3], [2]].map((ix, i) => ({ at: Date.now() - (4 - i) * 20000, question: qs[i], photo: mockPhoto(i * 80, ['🤳', '😄', '🧊', '🌮'][i]), partners: ix.map((k) => MOCK_PEOPLE[k]) }))
+}
 function mockMe(over = {}) {
-  return { id: myId, name: 'Abdul', xp: 2, stage: 'chick', color: '#ff5d8f', accessory: 'scarf', groupId: null, online: true, bot: false, code: [2, 1, 0], questsDone: 2, partnersMet: ['Sam', 'Priya'], ...over }
+  return { id: myId, name: 'Abdul', xp: 2, stage: 'chick', color: '#ff5d8f', accessory: 'scarf', groupId: null, online: true, bot: false, questsDone: 2, partnersMet: ['Sam', 'Priya'], history: [], ...over }
 }
 function mockGroup(n = 2) {
-  const others = [
-    { id: 'p2', name: 'Sam', color: '#2ec4b6', accessory: 'beanie', stage: 'cracked' },
-    { id: 'p3', name: 'Priya', color: '#ffbf3c', accessory: 'flower', stage: 'fluffy' },
-  ].slice(0, n - 1)
+  const others = MOCK_PEOPLE.slice(0, n - 1)
   const me = mockState?.me || mockMe()
   return {
     id: 'g' + Math.random().toString(36).slice(2, 6), memberIds: [me.id, ...others.map((o) => o.id)],
-    quest: n > 2 ? 'Recruit a fourth penguin and take a group selfie' : 'Invent a secret handshake — then teach it to someone nearby',
+    quest: n > 2 ? 'If you could time travel once, where to?' : 'Tea or coffee — defend your answer',
     tier: n > 2 ? 3 : 2, color: ['#8f6bff', '#ff5d8f', '#13b3a0', '#ff8a1c', '#3f7dff'][(Math.random() * 5) | 0], emoji: EMOJI[1 + ((Math.random() * 7) | 0)],
     createdAt: Date.now(),
     members: [{ id: me.id, name: me.name, color: me.color, accessory: me.accessory, stage: me.stage }, ...others],
   }
 }
 function mockInit(kind) {
-  const base = { type: 'you', phase: 'quests', endsAt: Date.now() + 151000, me: mockMe(), status: 'waiting', group: null, canSkipAt: null }
+  const base = { type: 'you', phase: 'quests', endsAt: Date.now() + 71000, me: mockMe(), status: 'waiting', group: null, canSkipAt: null }
   switch (kind) {
     case 'boot': return null
     case 'unjoined': return { ...base, phase: 'lobby', endsAt: null, status: 'unjoined', me: mockMe({ name: '', xp: 0, stage: 'egg', color: '#2ee6c5', accessory: 'scarf', questsDone: 0, partnersMet: [] }) }
     case 'lobby': return { ...base, phase: 'lobby', endsAt: null, status: 'lobby', me: mockMe({ xp: 0, stage: 'egg', color: '#2ee6c5', accessory: 'beanie', questsDone: 0, partnersMet: [] }) }
     case 'waiting': return base
-    case 'quest': case 'trio': case 'yellow': {
+    case 'quest': case 'trio': case 'yellow': case 'camera': {
       mockState = base
       const g = mockGroup(kind === 'trio' ? 3 : 2)
       if (kind === 'yellow') g.color = '#ffd23f'
-      return { ...base, status: 'quest', group: g, canSkipAt: Date.now() + (kind === 'trio' ? -1 : 9000) }
+      if (kind === 'camera') setTimeout(openCamera, 600)
+      return { ...base, status: 'quest', group: g, canSkipAt: Date.now() + (kind === 'trio' ? -1 : 6000) }
     }
-    case 'levelup': return { ...base, event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'chick', quest: 'Tell each other your go-to tea order' } }
-    case 'emperor': return { ...base, me: mockMe({ xp: 5, stage: 'emperor', questsDone: 5 }), event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'emperor', quest: 'Do your best penguin waddle together' } }
-    case 'xp': return { ...base, me: mockMe({ xp: 4, stage: 'fluffy', questsDone: 4 }), event: { kind: 'completed', xpGained: 1, leveledUp: false, newStage: 'fluffy', quest: 'Agree on the best taco filling' } }
-    case 'ended': return { ...base, phase: 'finale', endsAt: null, status: 'ended', me: mockMe({ xp: 5, stage: 'emperor', questsDone: 6, partnersMet: ['Sam', 'Priya', 'Jordan', 'Mei', 'Tomás', 'Alex'] }) }
+    case 'levelup': return { ...base, event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'chick', quest: 'Window or aisle seat?' } }
+    case 'emperor': return { ...base, me: mockMe({ xp: 5, stage: 'emperor', questsDone: 5 }), event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'emperor', quest: 'Best taco filling?' } }
+    case 'xp': return { ...base, me: mockMe({ xp: 4, stage: 'fluffy', questsDone: 4 }), event: { kind: 'completed', xpGained: 1, leveledUp: false, newStage: 'fluffy', quest: 'Best taco filling?' } }
+    case 'ended': return { ...base, phase: 'finale', endsAt: null, status: 'ended', me: mockMe({ xp: 4, stage: 'fluffy', questsDone: 4, history: mockHistory() }) }
     case 'offline': setOnline(false); return base
     default: return base
   }
@@ -670,20 +635,20 @@ function mockPush(patch) {
 }
 function mockSend(msg) {
   if (msg.type === 'join') setTimeout(() => mockPush({ status: 'lobby', phase: 'lobby', me: { ...mockState.me, name: msg.name } }), 400)
-  if (msg.type === 'complete') {
+  if (msg.type === 'photo') {
     setTimeout(() => {
       if (mockState.status !== 'quest') return
-      if (msg.code.join() === mockState.me.code.join()) return mockPush({ event: { kind: 'error', message: 'That\u2019s your own code 🙃' } })
       const xp = mockState.me.xp + 1
       const stage = stageForXp(xp)
       const leveled = stage !== mockState.me.stage
-      const names = mockState.group.members.filter((m) => m.id !== myId).map((m) => m.name)
+      const others = mockState.group.members.filter((m) => m.id !== myId)
       const q = mockState.group.quest
-      mockPush({ status: 'waiting', group: null, canSkipAt: null, me: { ...mockState.me, xp, stage, questsDone: mockState.me.questsDone + 1, partnersMet: [...mockState.me.partnersMet, ...names] }, event: { kind: 'completed', xpGained: 1, leveledUp: leveled, newStage: stage, quest: q } })
-      setTimeout(() => mockPush({ status: 'quest', group: mockGroup(2), canSkipAt: Date.now() + 5000 }), 5000)
-    }, 600)
+      const history = [...(mockState.me.history || []), { at: Date.now(), question: q, photo: msg.data, partners: others }]
+      mockPush({ status: 'waiting', group: null, canSkipAt: null, me: { ...mockState.me, xp, stage, questsDone: mockState.me.questsDone + 1, history }, event: { kind: 'completed', xpGained: 1, leveledUp: leveled, newStage: stage, quest: q } })
+      setTimeout(() => mockPush({ status: 'quest', group: mockGroup(2), canSkipAt: Date.now() + 5000 }), 3000)
+    }, 400)
   }
-  if (msg.type === 'skip') setTimeout(() => { mockPush({ status: 'waiting', group: null, canSkipAt: null }); setTimeout(() => mockPush({ status: 'quest', group: mockGroup(2), canSkipAt: Date.now() + 5000 }), 3000) }, 300)
+  if (msg.type === 'skip') setTimeout(() => { mockPush({ status: 'waiting', group: null, canSkipAt: null }); setTimeout(() => mockPush({ status: 'quest', group: mockGroup(2), canSkipAt: Date.now() + 5000 }), 2000) }, 300)
   return true
 }
 
