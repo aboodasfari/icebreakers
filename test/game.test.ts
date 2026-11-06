@@ -36,19 +36,40 @@ describe('pairing', () => {
     expect(game.youFor('a').group!.members.map(m => m.name).sort()).toEqual(['a', 'b'])
   })
 
-  it('avoids repeats, falls back after 3s', () => {
+  it('never re-pairs the same people, even after waiting', () => {
     startWith('a', 'b')
     tick()
-    const g = groupOf('a')!
     game.photo('a', '/photo/x')
+    tick(60_000)
     expect(groupOf('a')).toBeNull()
+    expect(groupOf('b')).toBeNull()
+    expect(game.youFor('a').status).toBe('waiting')
+  })
+
+  it('a skipped partner is not matched again', () => {
+    startWith('a', 'b')
     tick()
+    tick(11_000)
+    game.skip('a')
+    tick(30_000)
     expect(groupOf('a')).toBeNull()
-    tick(2000)
-    expect(groupOf('a')).toBeNull()
-    tick(1000)
-    expect(groupOf('a')!.memberIds.sort()).toEqual(['a', 'b'])
-    expect(g.id).not.toBe(groupOf('a')!.id)
+  })
+
+  it('trio never adds someone to a group with a past partner', () => {
+    startWith('a', 'b')
+    tick()
+    game.photo('a', '/photo/x')
+    game.join('c', 'c'); game.join('d', 'd')
+    tick()
+    for (const g of game.groups.values()) {
+      const ids = g.memberIds
+      expect(ids.includes('a') && ids.includes('b')).toBe(false)
+    }
+    tick(10_000)
+    for (const g of game.groups.values()) {
+      const ids = g.memberIds
+      expect(ids.includes('a') && ids.includes('b')).toBe(false)
+    }
   })
 
   it('prefers new partners over repeats', () => {
@@ -163,7 +184,9 @@ describe('completion', () => {
     tick()
     game.photo('a', '/photo/x')
     expect(game.feed.filter(f => f.kind === 'emperor').length).toBe(2)
-    tick(6000)
+    game.join('c', 'c')
+    game.players.get('c')!.xp = 5
+    tick()
     expect(groupOf('a')!.tier).toBe(3)
     expect(QUESTS[3]).toContain(groupOf('a')!.quest)
   })

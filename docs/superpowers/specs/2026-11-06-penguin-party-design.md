@@ -44,8 +44,8 @@ Reconnect: phone stores `playerId` in `localStorage`; on reload it rejoins with 
 ## Pairing rules (server)
 
 - Queue of `waiting` players, matched FIFO.
-- Prefer partners never met before; fall back to any partner if the only candidates are repeats and wait > 5s.
-- When matching, if exactly one leftover remains and has waited > 8s, add them to the most recently formed active group (making a trio).
+- Never group the same two people twice (skipped groups count); if nobody new is free, keep waiting.
+- A leftover waiting > 4s joins the most recent active pair containing no past partners (making a trio).
 - Disconnected player in an active group: remaining member(s) are put back in the queue (no XP).
 - Each group gets a unique colour+emoji pair among currently active groups.
 

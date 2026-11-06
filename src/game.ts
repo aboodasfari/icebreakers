@@ -7,7 +7,6 @@ export type Stage = 'egg' | 'cracked' | 'chick' | 'fluffy' | 'emperor'
 export const STAGE_XP: Record<Stage, number> = { egg: 0, cracked: 1, chick: 2, fluffy: 3, emperor: 5 }
 export const QUEST_MS = 90_000
 export const SKIP_AFTER_MS = 10_000
-export const REPEAT_FALLBACK_MS = 3_000
 export const TRIO_AFTER_MS = 4_000
 export const FEED_MAX = 30
 
@@ -137,6 +136,8 @@ interface Player {
   queuedAt: number | null
   questsDone: number
   met: Set<string>
+  /** Everyone this player has ever been grouped with; never matched again. */
+  paired: Set<string>
   doneQuests: Set<string>
   history: HistoryItem[]
 }
@@ -198,7 +199,7 @@ export class Game {
       color: this.pick(PENGUIN_COLORS), accessory: this.pick(ACCESSORIES),
       online: true, bot: !!opts.bot,
       groupId: null, queuedAt: this.phase === 'quests' ? this.now() : null,
-      questsDone: 0, met: new Set(), doneQuests: new Set(), history: [],
+      questsDone: 0, met: new Set(), paired: new Set(), doneQuests: new Set(), history: [],
     }
     this.players.set(id, p)
     if (!p.bot) this.addFeed(`${p.name} joined the colony`, 'join')
@@ -368,6 +369,7 @@ export class Game {
     for (const m of members) {
       m.groupId = g.id
       m.queuedAt = null
+      for (const o of members) if (o !== m) m.paired.add(o.id)
       this.markDirty(m.id)
     }
     return g
@@ -394,19 +396,23 @@ export class Game {
     for (const a of queue) {
       if (taken.has(a.id)) continue
       const candidates = queue.filter(b => b !== a && !taken.has(b.id))
-      let partner = candidates.find(b => !a.met.has(b.id))
-      if (!partner && now - a.queuedAt! > REPEAT_FALLBACK_MS) partner = candidates[0]
+      let partner = candidates.find(b => !a.paired.has(b.id))
       if (!partner) continue
       taken.add(a.id); taken.add(partner.id)
       this.createGroup([a, partner])
     }
     const left = queue.filter(p => !taken.has(p.id))
-    if (left.length === 1 && now - left[0].queuedAt! > TRIO_AFTER_MS) {
+    for (const p of left) {
+      if (now - p.queuedAt! <= TRIO_AFTER_MS) continue
       const newest = [...this.groups.values()]
-        .filter(g => g.memberIds.length < 3 && g.memberIds.every(m => this.players.get(m)?.bot === bots))
+        .filter(g => g.memberIds.length < 3
+          && g.memberIds.every(m => this.players.get(m)?.bot === bots && !p.paired.has(m)))
         .sort((x, y) => y.createdAt - x.createdAt)[0]
       if (newest) {
-        const p = left[0]
+        for (const m of newest.memberIds) {
+          p.paired.add(m)
+          this.players.get(m)?.paired.add(p.id)
+        }
         newest.memberIds.push(p.id)
         p.groupId = newest.id
         p.queuedAt = null
