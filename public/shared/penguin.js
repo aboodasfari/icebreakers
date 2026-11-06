@@ -192,7 +192,7 @@ function stageEmperor({ mood }) {
   const belly = 'M50 40 C62 40 67 54 67 66 C67 82 61 88 50 88 C39 88 33 82 33 66 C33 54 38 40 50 40Z'
   const crown = `<g class="pp-crown">${path('M38 14 L36 3 L43.5 9 L50 1 L56.5 9 L64 3 L62 14Z', C.gold)}${path('M38 11 L62 11 L62 14 L38 14Z', C.goldShade)}${circle(50, 6.5, 1.7, '#ff5d7a')}</g>`
   return {
-    art: `${wing(-1, 26, 46, 30, 8, C.navyShade)}${wing(1, 74, 46, 30, 8, C.navyShade)}${feet(91, 10, 7.5)}${twoTone(body, C.navy, C.navyShade, 23, 0.9, true)}${twoTone(belly, C.belly, C.bellyShade, 33, 0.9)}${ellipse(33.5, 34, 3.6, 6.5, C.patch, 'transform="rotate(-18 33.5 34)"')}${ellipse(66.5, 34, 3.6, 6.5, C.patch, 'transform="rotate(18 66.5 34)"')}${ellipse(50, 43, 10, 3.4, C.patch, 'opacity=".85"')}${eyes(42, 58, 25, 4.1, mood)}${beak(50, 30, 8, 8, mood)}${cheeks(36, 64, 32, 2.6)}${line('M33 28 C34 21 39 16 45 15')}`,
+    art: `${wing(-1, 26, 46, 30, 8, C.navyShade)}${wing(1, 74, 46, 30, 8, C.navyShade)}${feet(91, 10, 7.5)}${twoTone(body, C.navy, C.navyShade, 23, 0.9, true)}${twoTone(belly, C.belly, C.bellyShade, 33, 0.9)}${ellipse(32, 36, 2.8, 5.5, C.patch, 'transform="rotate(-14 32 36)"')}${ellipse(68, 36, 2.8, 5.5, C.patch, 'transform="rotate(14 68 36)"')}${ellipse(50, 43, 10, 3.4, C.patch, 'opacity=".85"')}${eyes(42, 58, 25, 4.1, mood)}${beak(50, 30, 8, 8, mood)}${cheeks(36, 64, 32, 2.6)}${line('M33 28 C34 21 39 16 45 15')}`,
     crown,
     a: { cx: 50, top: 15, headR: 23, eyeY: 25, eyeX1: 42, eyeX2: 58, neckY: 43, neckW: 46 },
   }
