@@ -2,6 +2,7 @@ import { penguinSVG, STAGE_LABEL, penguinCSS } from '/shared/penguin.js'
 import { W, H, drawBackground, randomWalkPoint, clampWalk, FLOE } from './bg.js'
 import * as S from './audio.js'
 import { createMock } from './mock.js'
+import * as PH from './photos.js'
 
 const $ = (s) => document.querySelector(s)
 const stage = $('#stage'), colony = $('#colony'), linksSvg = $('#links')
@@ -212,6 +213,7 @@ function onWorld(w) {
   if (newLinks) { S.linkChime(); bumpEl($('#connCount')) }
   $('#connCount').textContent = w.links.length
 
+  updatePhotos(w)
   updateFeed(w.feed)
   updateBoard(w.players)
   updateLobby(w)
@@ -246,6 +248,38 @@ function updateQR(url) {
   $('#urlBig').textContent = url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 }
 
+// "Sam & Priya completed “Tea or coffee?”" -> { names, quest }
+function parseComplete(text) {
+  const m = /^(.*?) (?:completed|broke the ice|answered)\b[^“"]*[“"](.+?)[”"]/.exec(text || '')
+  return m ? { names: m[1], quest: m[2] } : { names: '', quest: '' }
+}
+
+function updatePhotos(w) {
+  if (!w.links.length && PH.photoCount() && phase !== 'finale') PH.clearPhotos()
+  const byPhoto = new Map()
+  for (const l of w.links) if (l.photo) {
+    const r = byPhoto.get(l.photo) || { ids: new Set(), quest: l.quest }
+    r.ids.add(l.a); r.ids.add(l.b); byPhoto.set(l.photo, r)
+  }
+  const names = (ids) => ids.map(id => w.players.find(p => p.id === id)?.name).filter(Boolean)
+  const add = (url, ids, quest, nm) => {
+    const ss = ids.map(id => sprites.get(id)).filter(Boolean)
+    const x = ss.length ? ss.reduce((a, s) => a + s.x, 0) / ss.length : undefined
+    const y = ss.length ? Math.min(...ss.map(s => s.y)) : undefined
+    PH.addPhoto({ url, caption: quest, names: nm || names(ids).join(' & '), x, y }, !firstWorld && phase === 'quests')
+  }
+  for (const it of w.feed) if (it.kind === 'complete' && it.photo) {
+    const pc = parseComplete(it.text), r = byPhoto.get(it.photo)
+    let ids = r ? [...r.ids] : []
+    if (!ids.length && pc.names) {
+      const want = pc.names.split(/ & |, /)
+      ids = w.players.filter(p => want.includes(p.name)).map(p => p.id)
+    }
+    add(it.photo, ids, pc.quest || r?.quest || '', pc.names)
+  }
+  for (const [url, r] of byPhoto) add(url, [...r.ids], r.quest)
+}
+
 function updateFeed(items) {
   const box = $('#feed')
   let batch = 0
@@ -254,12 +288,22 @@ function updateFeed(items) {
     feedSeen.add(it.id)
     if (it.kind === 'join' && phase !== 'quests') continue
     const d = document.createElement('div')
-    d.className = 'feed-item'; d.dataset.kind = it.kind; d.textContent = it.text
+    d.className = 'feed-item'; d.dataset.kind = it.kind
+    const pc = it.kind === 'complete' ? parseComplete(it.text) : null
+    const txt = document.createElement('span')
+    txt.textContent = pc && pc.names ? `🧊 ${pc.names} broke the ice` : it.text
+    if (it.photo) {
+      const im = document.createElement('img')
+      im.className = 'thumb'; im.alt = ''; im.src = it.photo
+      im.onerror = () => im.remove()
+      d.appendChild(im)
+    }
+    d.appendChild(txt)
     d.style.animationDelay = (batch++ * 0.14) + 's'
     box.appendChild(d)
   }
   const kids = [...box.children]
-  if (kids.length > 4) kids.slice(0, kids.length - 4).forEach(k => k.remove())
+  if (kids.length > 3) kids.slice(0, kids.length - 3).forEach(k => k.remove())
   ;[...box.children].forEach((k, i, a) => { k.style.opacity = String(1 - (a.length - 1 - i) * 0.17) })
 }
 
@@ -326,22 +370,32 @@ function setPhase(p, prev) {
   renderKeys()
   if (p === 'lobby') {
     clearLinks(); activeGroups.clear(); groupsSeen.clear()
-    $('#podium').replaceChildren(); $('#spots').replaceChildren()
+    $('#podium').replaceChildren(); $('#spots').replaceChildren(); $('#feed').replaceChildren(); $('#board').replaceChildren()
+    feedSeen.clear(); PH.clearPhotos(); PH.resetWallVisibility(); crownToken++
     for (const s of sprites.values()) { s.el.classList.remove('crowned', 'grouped'); s.group = null; const pt = randomWalkPoint(Math.random, 1330); s.tx = pt.x; s.ty = pt.y }
-    if (prev) banner('New party!')
+    if (prev) banner('Fresh ice!')
   }
   if (p === 'quests') {
-    $('#podium').replaceChildren(); $('#spots').replaceChildren()
+    $('#podium').replaceChildren(); $('#spots').replaceChildren(); PH.resetWallVisibility(); crownToken++
     for (const s of sprites.values()) s.el.classList.remove('crowned')
-    if (prev === 'lobby') { banner('Side quests: GO!'); S.whoosh(); confetti(960, 1080, 80, 0.6) }
+    if (prev === 'lobby') { banner('Break the ice!'); S.whoosh(); confetti(960, 1080, 80, 0.6) }
   }
   if (p === 'finale') {
     finaleAt = performance.now()
     if (prev) { banner("Time's up!"); S.whoosh() }
-    setTimeout(() => { if (phase === 'finale') crownTop3() }, prev ? 2600 : 600)
+    const tok = ++crownToken
+    const ok = () => phase === 'finale' && tok === crownToken
+    // memory wall first (if there are photos), then it settles behind the huddle and the podium rises
+    setTimeout(() => {
+      if (!ok()) return
+      const ms = PH.showMosaic()
+      if (ms) S.whoosh()
+      setTimeout(() => { if (!ok()) return; PH.settleMosaic(); crownTop3() }, ms ? ms + 1600 : 0)
+    }, prev ? 2300 : 400)
   }
 }
 
+let crownToken = 0
 const PODIUM = [{ x: 960, h: 190, col: '#ffd34d', place: '1st' }, { x: 730, h: 150, col: '#dfe8f5', place: '2nd' }, { x: 1190, h: 124, col: '#ffb27a', place: '3rd' }]
 let podiumIds = []
 function layoutFinale() {
@@ -358,7 +412,8 @@ function layoutFinale() {
   })
   podiumIds.forEach((id, i) => { const s = sprites.get(id); if (s) { s.tx = PODIUM[i].x; s.ty = 1080 - PODIUM[i].h + 4 } })
   const total = world.players.length
-  $('#headline').innerHTML = `<em>${total}</em> penguin${total === 1 ? '' : 's'} · <i>${world.links.length}</i> connection${world.links.length === 1 ? '' : 's'}`
+  const np = PH.photoCount()
+  $('#headline').innerHTML = `<em>${total}</em> penguin${total === 1 ? '' : 's'} · <i>${world.links.length}</i> connection${world.links.length === 1 ? '' : 's'}` + (np ? ` · <b>${np}</b> photo${np === 1 ? "" : "s"}` : '')
 }
 function crownTop3() {
   if (!world) return
@@ -506,8 +561,8 @@ function step(dt, now, t) {
 function keepOut(p) {
   if (phase === 'lobby') p.x = Math.min(p.x, 1330)
   else if (phase === 'quests') {
-    p.x = Math.min(p.x, 1500)
-    if (p.x < 700 && p.y > 740) p.y = 740
+    p.x = Math.max(430, Math.min(p.x, 1500))
+    if (p.x < 700 && p.y > 760) p.y = 760
   }
   return p
 }
@@ -574,11 +629,12 @@ function drawFx(dt, t) {
   fx.globalAlpha = 1
 }
 
+const QUEST_MS = 90000
 let lastSec = -1
 function updateTimer() {
   if (phase !== 'quests' || !world) return
-  const total = 180000
-  const left = world.endsAt ? Math.max(0, world.endsAt - (Date.now() + skew)) : total
+  const left = world.endsAt ? Math.max(0, world.endsAt - (Date.now() + skew)) : QUEST_MS
+  const total = Math.max(QUEST_MS, left)
   const ring = $('#ring')
   ring.style.strokeDashoffset = String(1 - left / total)
   const sec = Math.ceil(left / 1000)
@@ -586,7 +642,7 @@ function updateTimer() {
     lastSec = sec
     $('#timerTxt').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
     const tm = $('.timer')
-    tm.classList.toggle('low', sec <= 30 && sec > 10)
+    tm.classList.toggle('low', sec <= 20 && sec > 10)
     tm.classList.toggle('crit', sec <= 10)
   }
 }
