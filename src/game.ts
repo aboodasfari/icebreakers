@@ -1,15 +1,14 @@
-// Pure, deterministic Penguin Party game logic. No I/O.
+// Pure, deterministic Icebreakers (Penguin Party) game logic. No I/O.
 
 export type Phase = 'lobby' | 'quests' | 'finale'
 export type Accessory = 'scarf' | 'beanie' | 'bowtie' | 'glasses' | 'flower' | 'headphones'
 export type Stage = 'egg' | 'cracked' | 'chick' | 'fluffy' | 'emperor'
 
 export const STAGE_XP: Record<Stage, number> = { egg: 0, cracked: 1, chick: 2, fluffy: 3, emperor: 5 }
-export const EMOJI_ALPHABET = ['🐧', '🌮', '🍵', '🧊', '🐟', '⭐', '🎩', '🌈']
-export const QUEST_MS = 180_000
-export const SKIP_AFTER_MS = 20_000
-export const REPEAT_FALLBACK_MS = 5_000
-export const TRIO_AFTER_MS = 8_000
+export const QUEST_MS = 90_000
+export const SKIP_AFTER_MS = 10_000
+export const REPEAT_FALLBACK_MS = 3_000
+export const TRIO_AFTER_MS = 4_000
 export const FEED_MAX = 30
 
 export interface PublicPlayer {
@@ -26,21 +25,22 @@ export interface Group {
   emoji: string
   createdAt: number
 }
-export interface Link { a: string; b: string; quest: string; at: number }
-export interface FeedItem { id: string; at: number; text: string; kind: 'join' | 'complete' | 'levelup' | 'emperor' }
+export interface Link { a: string; b: string; quest: string; at: number; photo?: string }
+export interface FeedItem { id: string; at: number; text: string; kind: 'join' | 'complete' | 'levelup' | 'emperor'; photo?: string }
 
 export type YouEvent =
-  | { kind: 'completed'; xpGained: number; leveledUp: boolean; newStage: Stage; quest: string }
+  | { kind: 'completed'; xpGained: number; leveledUp: boolean; newStage: Stage; quest: string; photo?: string }
   | { kind: 'error'; message: string }
 
 export type Status = 'unjoined' | 'lobby' | 'waiting' | 'quest' | 'ended'
 
 export interface GroupMember { id: string; name: string; color: string; accessory: Accessory; stage: Stage }
+export interface HistoryItem { at: number; question: string; photo: string; partners: GroupMember[] }
 
 export interface YouMsg {
   type: 'you'
   phase: Phase; endsAt: number | null
-  me: PublicPlayer & { code: number[]; questsDone: number; partnersMet: string[] }
+  me: PublicPlayer & { questsDone: number; partnersMet: string[]; history: HistoryItem[] }
   status: Status
   group: null | (Group & { members: GroupMember[] })
   canSkipAt: number | null
@@ -60,40 +60,40 @@ export interface WorldMsg {
 
 export const QUESTS: Record<1 | 2 | 3, string[]> = {
   1: [
-    'Find one thing you both have in common',
-    'Tell each other your go-to tea or coffee order',
-    'Agree on the best taco filling',
-    'Share the last photo on your phone you are happy to show',
-    'Name a fictional character you both like',
-    'Find out who travelled further to get here today',
-    'Agree on the ultimate pizza topping',
-    'Swap your favourite emoji and explain why',
-    'Discover one hobby you would each like to try',
-    'Agree on the best snack for a hackathon',
+    "What's the best thing you've eaten this year?",
+    'Tea or coffee — defend your answer',
+    'Window or aisle seat?',
+    "What's your most-used emoji?",
+    'Best taco filling?',
+    'Cats, dogs, or penguins?',
+    "What's your go-to karaoke song?",
+    'Morning person or night owl?',
+    "What's the last show you binged?",
+    'Sweet or savoury breakfast?',
   ],
   2: [
-    'Invent a secret handshake',
-    'Do your best penguin waddle together',
-    'Name a band you would start together',
-    'Strike a superhero pose together',
-    'Invent a new ice cream flavour and name it',
-    'High-five without looking — first try wins',
-    'Hum a song until the other guesses it',
-    'Come up with a team chant in 3 words',
-    'Mirror each other\'s moves for 10 seconds',
-    'Pitch a startup idea in one sentence together',
+    "What's a skill you'd love to learn?",
+    "What's the most overrated food?",
+    'Pineapple on pizza — yes or no, and why?',
+    "What's a hill you'd happily die on?",
+    'Which fictional world would you live in?',
+    "What's your weirdest hidden talent?",
+    'Best app on your phone right now?',
+    "What's a tiny thing that makes your day?",
+    'Superpower: fly or be invisible?',
+    "What's the best gift you've ever received?",
   ],
   3: [
-    'Recruit a third person and take a 3-penguin selfie',
-    'Teach someone nearby your secret handshake',
-    'Get a stranger to waddle like a penguin with you',
-    'Perform a 5-second penguin dance for someone nearby',
-    'Recruit a third person to rate your band name out of 10',
-    'Do a dramatic slow-motion high-five in front of someone',
-    'Get three people to say "Penguin Party!" together',
-    'Form a human pyramid gesture (no lifting!) with a third person',
-    'Narrate a nature documentary about a nearby penguin (person)',
-    'Find someone wearing blue and give them a penguin salute',
+    'If you could time travel once, where to?',
+    "What's something you changed your mind about recently?",
+    "What's the best advice you've ever got?",
+    'What would you do with a free year?',
+    "What's a small win you're proud of this month?",
+    'Who was your childhood hero?',
+    "What's on your bucket list for next year?",
+    "What's a place that feels like home?",
+    'If you started a company tomorrow, what would it do?',
+    "What's the most spontaneous thing you've done?",
   ],
 }
 
@@ -132,12 +132,13 @@ const STAGE_LABEL: Record<Stage, string> = {
 
 interface Player {
   id: string; name: string; xp: number; color: string; accessory: Accessory
-  code: number[]; online: boolean; bot: boolean
+  online: boolean; bot: boolean
   groupId: string | null
   queuedAt: number | null
   questsDone: number
   met: Set<string>
   doneQuests: Set<string>
+  history: HistoryItem[]
 }
 
 interface InternalGroup extends Group { autoCompleteAt: number | null }
@@ -170,21 +171,10 @@ export class Game {
   private pick<T>(arr: T[]): T { return arr[Math.floor(this.rng() * arr.length) % arr.length] }
   private markDirty(id: string) { this.dirty.add(id); this.worldDirty = true }
   private event(id: string, ev: YouEvent) { this.events.set(id, ev); this.markDirty(id) }
-  private addFeed(text: string, kind: FeedItem['kind']) {
-    this.feed.push({ id: this.nextId('f'), at: this.now(), text, kind })
+  private addFeed(text: string, kind: FeedItem['kind'], photo?: string) {
+    this.feed.push({ id: this.nextId('f'), at: this.now(), text, kind, ...(photo ? { photo } : {}) })
     if (this.feed.length > FEED_MAX) this.feed.splice(0, this.feed.length - FEED_MAX)
     this.worldDirty = true
-  }
-
-  private uniqueCode(): number[] {
-    const used = new Set([...this.players.values()].map(p => p.code.join(',')))
-    const free: number[] = []
-    for (let i = 0; i < 512; i++) {
-      const c = [i >> 6, (i >> 3) & 7, i & 7]
-      if (!used.has(c.join(','))) free.push(i)
-    }
-    const i = free.length ? this.pick(free) : Math.floor(this.rng() * 512)
-    return [i >> 6, (i >> 3) & 7, i & 7]
   }
 
   private cleanName(name: unknown): string | null {
@@ -206,9 +196,9 @@ export class Game {
     const p: Player = {
       id, name: clean ?? `Penguin ${this.players.size + 1}`, xp: 0,
       color: this.pick(PENGUIN_COLORS), accessory: this.pick(ACCESSORIES),
-      code: this.uniqueCode(), online: true, bot: !!opts.bot,
+      online: true, bot: !!opts.bot,
       groupId: null, queuedAt: this.phase === 'quests' ? this.now() : null,
-      questsDone: 0, met: new Set(), doneQuests: new Set(),
+      questsDone: 0, met: new Set(), doneQuests: new Set(), history: [],
     }
     this.players.set(id, p)
     if (!p.bot) this.addFeed(`${p.name} joined the colony`, 'join')
@@ -228,21 +218,22 @@ export class Game {
     this.markDirty(id)
   }
 
-  complete(id: string, code: unknown): void {
+  inActiveGroup(id: string): boolean {
     const p = this.players.get(id)
-    if (!p) return
+    return !!(p && p.groupId && this.groups.has(p.groupId) && this.phase === 'quests')
+  }
+
+  // Any member submitting a photo completes the whole group (trust-based).
+  photo(id: string, photoUrl: string): boolean {
+    const p = this.players.get(id)
+    if (!p) return false
     const g = p.groupId ? this.groups.get(p.groupId) : undefined
     if (!g || this.phase !== 'quests') {
-      this.event(id, { kind: 'error', message: "You're not on a quest right now" })
-      return
+      this.event(id, { kind: 'error', message: "You're not on an icebreaker right now" })
+      return false
     }
-    const key = Array.isArray(code) ? code.join(',') : ''
-    const partner = g.memberIds.find(m => m !== id && this.players.get(m)?.code.join(',') === key)
-    if (!partner) {
-      this.event(id, { kind: 'error', message: "That's not your partner's code" })
-      return
-    }
-    this.completeGroup(g)
+    this.completeGroup(g, photoUrl)
+    return true
   }
 
   skip(id: string): void {
@@ -250,7 +241,7 @@ export class Game {
     const g = p?.groupId ? this.groups.get(p.groupId) : undefined
     if (!p || !g) return
     if (this.now() < g.createdAt + SKIP_AFTER_MS) {
-      this.event(id, { kind: 'error', message: 'You can skip after 20 seconds' })
+      this.event(id, { kind: 'error', message: 'You can skip after 10 seconds' })
       return
     }
     this.dissolve(g.id)
@@ -287,15 +278,12 @@ export class Game {
     this.phase = 'lobby'
     this.endsAt = null
     this.groups.clear()
+    this.players.clear()
     this.links = []
     this.feed = []
     this.questsCompleted = 0
-    for (const p of [...this.players.values()]) {
-      if (p.bot) { this.players.delete(p.id); continue }
-      p.xp = 0; p.questsDone = 0; p.met.clear(); p.doneQuests.clear()
-      p.groupId = null; p.queuedAt = null
-      this.dirty.add(p.id)
-    }
+    this.dirty.clear()
+    this.events.clear()
     this.worldDirty = true
   }
 
@@ -330,23 +318,24 @@ export class Game {
     this.worldDirty = true
   }
 
-  private completeGroup(g: InternalGroup): void {
+  private completeGroup(g: InternalGroup, photo?: string): void {
     const now = this.now()
     const members = g.memberIds.map(m => this.players.get(m)!).filter(Boolean)
     this.groups.delete(g.id)
     this.questsCompleted++
     for (let i = 0; i < members.length; i++)
       for (let j = i + 1; j < members.length; j++)
-        this.links.push({ a: members[i].id, b: members[j].id, quest: g.quest, at: now })
+        this.links.push({ a: members[i].id, b: members[j].id, quest: g.quest, at: now, ...(photo ? { photo } : {}) })
     const names = members.map(m => m.name)
     const who = names.length <= 2 ? names.join(' & ') : `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`
-    this.addFeed(`${who} completed “${g.quest}”`, 'complete')
+    this.addFeed(`${who} broke the ice: “${g.quest}”`, 'complete', photo)
     for (const p of members) {
       const before = stageFor(p.xp)
       p.xp += 1
       p.questsDone += 1
       p.doneQuests.add(g.quest)
       for (const o of members) if (o.id !== p.id) p.met.add(o.id)
+      if (photo) p.history.push({ at: now, question: g.quest, photo, partners: members.filter(o => o.id !== p.id).map(o => this.member(o)) })
       const after = stageFor(p.xp)
       const leveledUp = after !== before
       if (leveledUp) {
@@ -355,7 +344,7 @@ export class Game {
       }
       p.groupId = null
       p.queuedAt = p.online ? now : null
-      this.event(p.id, { kind: 'completed', xpGained: 1, leveledUp, newStage: after, quest: g.quest })
+      this.event(p.id, { kind: 'completed', xpGained: 1, leveledUp, newStage: after, quest: g.quest, ...(photo ? { photo } : {}) })
     }
   }
 
@@ -441,6 +430,10 @@ export class Game {
     }
   }
 
+  private member(m: Player): GroupMember {
+    return { id: m.id, name: m.name, color: m.color, accessory: m.accessory, stage: stageFor(m.xp) }
+  }
+
   private pubGroup(g: InternalGroup): Group {
     return { id: g.id, memberIds: [...g.memberIds], quest: g.quest, tier: g.tier, color: g.color, emoji: g.emoji, createdAt: g.createdAt }
   }
@@ -459,7 +452,7 @@ export class Game {
     if (!p) {
       return {
         ...base, status: 'unjoined', group: null, canSkipAt: null,
-        me: { id, name: '', xp: 0, stage: 'egg', color: PENGUIN_COLORS[0], accessory: 'scarf', groupId: null, online: true, bot: false, code: [], questsDone: 0, partnersMet: [] },
+        me: { id, name: '', xp: 0, stage: 'egg', color: PENGUIN_COLORS[0], accessory: 'scarf', groupId: null, online: true, bot: false, questsDone: 0, partnersMet: [], history: [] },
         ...(event ? { event } : {}),
       }
     }
@@ -468,13 +461,12 @@ export class Game {
       ...base,
       status: this.statusFor(id),
       me: {
-        ...this.pub(p), code: [...p.code], questsDone: p.questsDone,
+        ...this.pub(p), questsDone: p.questsDone, history: p.history,
         partnersMet: [...p.met].map(m => this.players.get(m)?.name).filter((n): n is string => !!n),
       },
       group: g ? {
         ...this.pubGroup(g),
-        members: g.memberIds.map(m => this.players.get(m)!).filter(Boolean)
-          .map(m => ({ id: m.id, name: m.name, color: m.color, accessory: m.accessory, stage: stageFor(m.xp) })),
+        members: g.memberIds.map(m => this.players.get(m)!).filter(Boolean).map(m => this.member(m)),
       } : null,
       canSkipAt: g ? g.createdAt + SKIP_AFTER_MS : null,
       ...(event ? { event } : {}),

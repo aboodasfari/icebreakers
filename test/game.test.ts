@@ -36,15 +36,15 @@ describe('pairing', () => {
     expect(game.youFor('a').group!.members.map(m => m.name).sort()).toEqual(['a', 'b'])
   })
 
-  it('avoids repeats, falls back after 5s', () => {
+  it('avoids repeats, falls back after 3s', () => {
     startWith('a', 'b')
     tick()
     const g = groupOf('a')!
-    game.complete('a', game.players.get('b')!.code)
+    game.photo('a', '/photo/x')
     expect(groupOf('a')).toBeNull()
     tick()
     expect(groupOf('a')).toBeNull()
-    tick(4000)
+    tick(2000)
     expect(groupOf('a')).toBeNull()
     tick(1000)
     expect(groupOf('a')!.memberIds.sort()).toEqual(['a', 'b'])
@@ -54,21 +54,32 @@ describe('pairing', () => {
   it('prefers new partners over repeats', () => {
     startWith('a', 'b')
     tick()
-    game.complete('a', game.players.get('b')!.code)
+    game.photo('a', '/photo/x')
     game.join('c', 'c')
     tick()
     expect(groupOf('a')!.memberIds.sort()).toEqual(['a', 'c'])
     expect(game.youFor('b').status).toBe('waiting')
   })
 
-  it('forms a trio after a lone player waits 8s', () => {
+  it('forms a trio after a lone player waits 4s', () => {
     startWith('a', 'b', 'c')
     tick()
     expect(groupOf('c')).toBeNull()
-    tick(7000)
+    tick(3000)
     expect(groupOf('c')).toBeNull()
     tick(1000)
     expect(groupOf('c')!.memberIds.length).toBe(3)
+  })
+
+  it('trio: existing pair members are notified and see all members', () => {
+    startWith('a', 'b', 'c')
+    tick()
+    game.drain()
+    tick(4500)
+    const { dirty } = game.drain()
+    expect(dirty.sort()).toEqual(['a', 'b', 'c'])
+    for (const id of ['a', 'b', 'c'])
+      expect(game.youFor(id).group!.members.map(m => m.name).sort()).toEqual(['a', 'b', 'c'])
   })
 
   it('never pairs humans with bots', () => {
@@ -96,34 +107,33 @@ describe('pairing', () => {
     const colors = [...game.groups.values()].map(g => g.color)
     expect(new Set(colors).size).toBe(colors.length)
     const g = groupOf('a')!
-    game.complete('a', game.players.get(g.memberIds.find(m => m !== 'a')!)!.code)
+    game.photo('a', '/photo/x')
     tick(6000)
     expect(groupOf('a')!.quest).not.toBe(g.quest)
   })
 })
 
 describe('completion', () => {
-  it('wrong code -> error event, no XP', () => {
-    startWith('a', 'b')
+  it('photo outside a group -> error event, no XP', () => {
+    startWith('a')
     tick()
     game.drain()
-    const bad = game.players.get('a')!.code
-    game.complete('a', bad)
+    expect(game.inActiveGroup('a')).toBe(false)
+    expect(game.photo('a', '/photo/x')).toBe(false)
     const { dirty, events } = game.drain()
     expect(dirty).toContain('a')
     expect(events.get('a')!.kind).toBe('error')
     expect(game.players.get('a')!.xp).toBe(0)
-    expect(groupOf('a')).not.toBeNull()
   })
 
   it('awards XP to all members, links, and events', () => {
     startWith('a', 'b', 'c')
-    tick(); tick(8000)
+    tick(); tick(4500)
     const g = groupOf('c')!
     expect(g.memberIds.length).toBe(3)
     game.drain()
     const other = g.memberIds.find(m => m !== 'c')!
-    game.complete('c', game.players.get(other)!.code)
+    game.photo('c', '/photo/p1?room=main')
     for (const m of g.memberIds) {
       expect(game.players.get(m)!.xp).toBe(1)
       expect(game.players.get(m)!.questsDone).toBe(1)
@@ -134,6 +144,12 @@ describe('completion', () => {
     expect(game.world('x').feed.some(f => f.kind === 'complete')).toBe(true)
     expect(game.youFor('c').me.partnersMet.length).toBe(2)
     expect(game.youFor('c').status).toBe('waiting')
+    const h = game.youFor('c').me.history
+    expect(h.length).toBe(1)
+    expect(h[0]).toMatchObject({ question: g.quest, photo: '/photo/p1?room=main' })
+    expect(h[0].partners.map(p => p.id).sort()).toEqual(g.memberIds.filter(m => m !== 'c').sort())
+    expect(game.links.every(l => l.photo === '/photo/p1?room=main')).toBe(true)
+    expect(game.world('x').feed.find(f => f.kind === 'complete')!.photo).toBe('/photo/p1?room=main')
   })
 
   it('stage thresholds 0/1/2/3/5', () => {
@@ -145,7 +161,7 @@ describe('completion', () => {
     game.players.get('a')!.xp = 4
     game.players.get('b')!.xp = 4
     tick()
-    game.complete('a', game.players.get('b')!.code)
+    game.photo('a', '/photo/x')
     expect(game.feed.filter(f => f.kind === 'emperor').length).toBe(2)
     tick(6000)
     expect(groupOf('a')!.tier).toBe(3)
@@ -154,14 +170,14 @@ describe('completion', () => {
 })
 
 describe('skip & disconnect', () => {
-  it('skip only after 20s', () => {
+  it('skip only after 10s', () => {
     startWith('a', 'b')
     tick()
     game.drain()
     game.skip('a')
     expect(game.drain().events.get('a')!.kind).toBe('error')
     expect(groupOf('a')).not.toBeNull()
-    t += 20_000
+    t += 10_000
     game.skip('a')
     expect(groupOf('a')).toBeNull()
     expect(groupOf('b')).toBeNull()
@@ -183,21 +199,16 @@ describe('skip & disconnect', () => {
   it('reconnect keeps identity', () => {
     startWith('a', 'b')
     tick()
-    game.complete('a', game.players.get('b')!.code)
-    const code = game.players.get('a')!.code
+    game.photo('a', '/photo/x')
     game.setOnline('a', false)
     game.join('a', 'a')
     expect(game.players.get('a')!.online).toBe(true)
     expect(game.players.get('a')!.xp).toBe(1)
-    expect(game.players.get('a')!.code).toEqual(code)
     expect(game.players.size).toBe(2)
   })
 
-  it('unknown id is unjoined; codes unique', () => {
+  it('unknown id is unjoined', () => {
     expect(game.youFor('zzz').status).toBe('unjoined')
-    game.addBots(100)
-    const codes = new Set([...game.players.values()].map(p => p.code.join(',')))
-    expect(codes.size).toBe(100)
   })
 })
 
@@ -210,7 +221,7 @@ describe('phases', () => {
     expect(game.phase).toBe('lobby')
     game.start()
     expect(game.phase).toBe('quests')
-    expect(game.endsAt).toBe(t + 180_000)
+    expect(game.endsAt).toBe(t + 90_000)
     expect(game.youFor('a').status).toBe('waiting')
     game.end()
     expect(game.phase).toBe('finale')
@@ -218,15 +229,16 @@ describe('phases', () => {
     game.addBots(2)
     game.reset()
     expect(game.phase).toBe('lobby')
-    expect(game.players.size).toBe(1)
+    expect(game.players.size).toBe(0)
+    expect(game.youFor('a').status).toBe('unjoined')
     expect(game.links.length).toBe(0)
   })
 
-  it('times out to finale after 180s and dissolves groups', () => {
+  it('times out to finale after 90s and dissolves groups', () => {
     startWith('a', 'b')
     tick()
     expect(game.groups.size).toBe(1)
-    t += 180_000
+    t += 90_000
     game.tick(t)
     expect(game.phase).toBe('finale')
     expect(game.groups.size).toBe(0)

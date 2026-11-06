@@ -5,6 +5,8 @@ interface Conn { ws: WebSocket; role: Role; id: string | null }
 
 const TICK_MS = 500
 const WORLD_MIN_MS = 200
+const PHOTO_MAX_BYTES = 150 * 1024
+const PHOTO_RE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/
 
 export class Room implements DurableObject {
   private game = new Game()
@@ -13,13 +15,16 @@ export class Room implements DurableObject {
   private interval: ReturnType<typeof setInterval> | null = null
   private lastWorld = 0
   private worldTimer: ReturnType<typeof setTimeout> | null = null
+  private photos = new Map<string, { bytes: Uint8Array; type: string }>()
+  private photoSeq = 0
 
   constructor(_state: DurableObjectState, _env: unknown) {}
 
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    if (url.pathname.startsWith('/photo/')) return this.servePhoto(url)
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
       return new Response('Expected websocket', { status: 426 })
-    const url = new URL(request.url)
     this.joinUrl = joinUrlFor(request)
     const role: Role = url.searchParams.get('role') === 'screen' ? 'screen' : 'player'
     const id = role === 'player' ? (url.searchParams.get('id') || '').slice(0, 64) || null : null
@@ -61,13 +66,47 @@ export class Room implements DurableObject {
     if (!msg || typeof msg !== 'object') return
     if (conn.role === 'player' && conn.id) {
       if (msg.type === 'join') this.game.join(conn.id, msg.name)
-      else if (msg.type === 'complete') this.game.complete(conn.id, msg.code)
+      else if (msg.type === 'photo') this.onPhoto(conn.id, msg.data)
       else if (msg.type === 'skip') this.game.skip(conn.id)
     } else if (conn.role === 'screen' && msg.type === 'host') {
       this.game.host(msg.action, msg.count)
+      if (msg.action === 'reset') this.onReset()
       this.game.tick()
     }
     this.flush()
+  }
+
+  private onPhoto(id: string, data: unknown) {
+    if (!this.game.inActiveGroup(id)) { this.game.photo(id, ''); return }
+    const m = typeof data === 'string' ? PHOTO_RE.exec(data) : null
+    if (!m || m[2].length > Math.ceil(PHOTO_MAX_BYTES / 3) * 4 + 4) return this.sendError(id, 'That photo is too big or not an image')
+    let bytes: Uint8Array
+    try { bytes = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)) } catch { return this.sendError(id, 'Could not read that photo') }
+    if (bytes.length > PHOTO_MAX_BYTES) return this.sendError(id, 'That photo is too big')
+    const photoId = `p${++this.photoSeq}${Math.random().toString(36).slice(2, 8)}`
+    this.photos.set(photoId, { bytes, type: m[1] })
+    this.game.photo(id, `/photo/${photoId}?room=main`)
+  }
+
+  private sendError(id: string, message: string) {
+    for (const ws of this.socketsFor(id)) this.send(ws, this.game.youFor(id, { kind: 'error', message }))
+  }
+
+  private onReset() {
+    this.photos.clear()
+    for (const c of this.conns) {
+      if (c.role !== 'player' || !c.id) continue
+      this.send(c.ws, { type: 'reset' })
+      this.send(c.ws, this.game.youFor(c.id))
+    }
+  }
+
+  private servePhoto(url: URL): Response {
+    const photo = this.photos.get(url.pathname.slice('/photo/'.length))
+    if (!photo) return new Response('Not found', { status: 404 })
+    return new Response(photo.bytes, {
+      headers: { 'Content-Type': photo.type, 'Cache-Control': 'public, max-age=3600' },
+    })
   }
 
   private ensureTicking() {
