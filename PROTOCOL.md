@@ -78,7 +78,7 @@ Claim via URL: phone opened at `/?claim=0-1-2` should, after connecting with its
 ## Server rules (summary — see spec)
 
 - Quest phase lasts 180 000 ms. When it ends → `finale` (groups dissolved, players `ended`).
-- `start` only from lobby; `end` from quests → finale; `reset` → lobby with all players kept (xp 0, links cleared).
+- `start` only from lobby; `end` from quests → finale; `reset` → lobby with all human players kept (xp 0, links/feed cleared; bots removed).
 - During `lobby`, joined players have status `lobby`. During `quests`, unmatched → `waiting`.
 - Pairing tick every 500ms: FIFO; prefer partners not met before (fallback to repeats if waited > 5s); a lone leftover waiting > 8s joins the newest active group (trio). Humans and bots are never paired together. Bots only pair with bots and their group auto-completes after a random 6–18s (so the screen looks alive at scale).
 - Completion: every member +1 XP, questsDone++, link added for each pair of members, feed item; levelup feed item when stage changes; `emperor` feed item on reaching emperor. Members return to queue after completion (phone shows celebration ~2.5s client-side while already queued).
