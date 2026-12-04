@@ -1,0 +1,77 @@
+# Icebreakers
+
+A meet-and-greet party game for events. Everyone joins on their phone and gets a penguin egg. During a 90-second round, the game pairs people up. Each pair finds each other by their matching colour and badge, answers a silly icebreaker question together, and takes a selfie. Every new friend helps your penguin grow, from egg to emperor.
+
+A big screen shows the whole huddle live. At the end, the top three penguins get a podium ceremony, then everyone's photos play as a slideshow. Players can save their photos from their phone.
+
+## What you need
+
+- [Node.js](https://nodejs.org) 22 or newer
+- [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), which gives phones a public HTTPS link. Phone cameras only work over HTTPS. On macOS, run `brew install cloudflared`.
+
+You don't need a Cloudflare account.
+
+## Run it
+
+```sh
+git clone https://github.com/aboodasfari/icebreakers.git
+cd icebreakers
+npm install
+npm run dev
+```
+
+In a second terminal:
+
+```sh
+npm run tunnel
+```
+
+The tunnel prints a link like `https://something-random.trycloudflare.com`.
+
+1. On the big screen, open that link with `/screen` on the end, for example `https://something-random.trycloudflare.com/screen`. Open it through the tunnel link, not `localhost`, because the QR code uses whatever address the screen is on.
+2. Click once on the screen to turn the sound on.
+3. Players scan the QR code to join.
+4. Press **Space** to start the round.
+
+## Host controls (on `/screen`)
+
+| Key | Action |
+|---|---|
+| Space | Start the round, or end it early |
+| R (twice) | Reset: clears all players and photos |
+| M | Mute or unmute |
+| F | Fullscreen |
+| G | Switch between photos and penguins after the game |
+
+## Good to know
+
+- **Nothing is saved.** Players and photos live only in memory. Restarting `npm run dev` or pressing Reset wipes them, so remind players to save their photos first.
+- **The link changes.** Each `npm run tunnel` gives a new link, and players need the new one.
+- **There's no host login.** Anyone who opens `/screen` can control the game, so keep that link to yourself.
+
+## Try it alone
+
+You can preview every screen with fake players, without needing a crowd:
+
+- `http://localhost:8787/screen?dev=1`: press **B** to add 40 bots, then **Space** to start.
+- `http://localhost:8787/screen?mock=lobby&n=40&dev=1`: a menu at the top jumps between every screen.
+
+## Optional: host it on Cloudflare
+
+To get a permanent link instead of a tunnel, deploy it as a Cloudflare Worker. This needs a free Cloudflare account:
+
+```sh
+npx wrangler login
+npm run deploy
+```
+
+Wrangler sets up everything the game needs. The same rules apply: games aren't saved, and anyone with the `/screen` link can control them.
+
+## Development
+
+```sh
+npm test
+npm run typecheck
+```
+
+`PROTOCOL.md` describes how the server, phones and screen talk to each other.
