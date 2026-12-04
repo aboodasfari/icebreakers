@@ -20,6 +20,8 @@ npm install
 npm run dev
 ```
 
+**On a corporate network?** If the public npm registry is blocked, `npm install` uses whatever registry your npm is already set up for, so it should just work. If it fails, point npm at your company's registry first with `npm config set registry <your company registry URL>`, then run `npm install` again.
+
 In a second terminal:
 
 ```sh
