@@ -1,4 +1,6 @@
-import { penguinSVG, penguinCSS, STAGES, STAGE_LABEL, STAGE_EMOJI, EMOJI, stageForXp } from '../shared/penguin.js'
+import { penguinSVG, penguinCSS, STAGES, STAGE_LABEL, stageForXp } from '../shared/penguin.js'
+import { iconSVG, groupBadge, GROUP_BADGES } from '../shared/art.js'
+import { preparePhotoFile, createPhotoZip, downloadPhotoFile } from './save-photos.js'
 
 // ---------------------------------------------------------------- utils
 const $ = (s, r = document) => r.querySelector(s)
@@ -10,9 +12,10 @@ const vibrate = (p) => {
   if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return
   try { navigator.vibrate?.(p) } catch {}
 }
+const previewStore = new Map()
 const store = {
-  get: (k) => { try { return localStorage.getItem(k) } catch { return null } },
-  set: (k, v) => { try { localStorage.setItem(k, v) } catch {} },
+  get: (k) => { if (MOCK) return previewStore.get(k) ?? null; try { return localStorage.getItem(k) } catch { return null } },
+  set: (k, v) => { if (MOCK) { previewStore.set(k, String(v)); return } try { localStorage.setItem(k, v) } catch {} },
 }
 document.head.append(Object.assign(document.createElement('style'), { textContent: penguinCSS }))
 
@@ -87,6 +90,8 @@ let retry = 0
 let you = null
 let connected = false
 let offlineTimer = null
+const photoFiles = new Map(), busySaves = new WeakSet()
+let albumVersion = 0
 
 function setOnline(on) {
   connected = on
@@ -136,6 +141,7 @@ let viewEl = null
 let autoJoinSent = false
 
 function onYou(m) {
+  if (you?.status === 'ended' && m.status !== 'ended') clearPhotoFiles()
   you = m
   if (m.me?.name && m.status !== 'unjoined') { store.set('pp.name', m.me.name); store.set('pp.joined', '1') }
   // plain reconnect where the server forgot us (e.g. restart): rejoin with the stored name
@@ -144,12 +150,16 @@ function onYou(m) {
     send({ type: 'join', name: store.get('pp.name') })
   }
   if (m.status !== 'quest') closeCamera()
+  if (m.status !== 'ended') $('#memory')?.close()
   if (m.event?.kind === 'error') onError(m.event.message)
   render()
+  if (m.status === 'ended') prepareAlbum()
   if (m.event?.kind === 'completed') { closeCamera(); celebrate(m.event) }
 }
 
 function onReset() {
+  clearPhotoFiles()
+  $('#memory')?.close()
   store.set('pp.joined', '')
   autoJoinSent = true
   closeCamera()
@@ -196,10 +206,11 @@ function flood() {
   const body = document.body
   if (g) {
     body.style.setProperty('--g', g.color)
-    const light = luminance(g.color) > 0.6
+    const light = (luminance(g.color) + 0.05) / (luminance('#101a3d') + 0.05) > 1.05 / (luminance(g.color) + 0.05)
     body.style.setProperty('--on-g', light ? '#101a3d' : '#fff')
-    body.style.setProperty('--on-g-soft', light ? 'rgba(16,26,61,.7)' : 'rgba(255,255,255,.82)')
-    $('#flood .flood-emoji').textContent = g.emoji
+    body.style.setProperty('--on-g-soft', light ? '#101a3d' : '#fff')
+    const badge = $('#flood .flood-badge')
+    if (badge.dataset.mark !== g.emoji) { badge.innerHTML = groupBadge(g.emoji); badge.dataset.mark = g.emoji }
     $('meta[name=theme-color]').content = g.color
   } else {
     $('meta[name=theme-color]').content = '#0b1433'
@@ -229,6 +240,7 @@ const VIEWS = {
     return `<div data-cls="v-join center st" style="display:contents"></div>
       <div class="grow"></div>
       <h1 class="title" style="--i:0">Ice<span>breakers</span></h1>
+      <p class="join-tag">Come say hello.</p>
       <div style="--i:1;position:relative">${peng({ stage: 'egg', color: me.color || '#2ee6c5', accessory: me.accessory || 'scarf', size: 200, id: myId }, 'peng-hero')}<div class="ice"></div></div>
       <form class="join-form" style="--i:2" data-join>
         <input id="name" class="field" name="name" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="go" placeholder="Your first name" aria-label="Your first name" value="${esc(name)}" required />
@@ -244,6 +256,7 @@ const VIEWS = {
       <h1 class="title" style="--i:0">You're in!</h1>
       <div style="--i:1;position:relative" data-me-peng>${peng({ stage: me.stage, color: me.color, accessory: me.accessory, size: 220, id: me.id, mood: 'happy' }, 'peng-hero')}<div class="ice"></div></div>
       <div style="--i:2"><span class="namechip"><span class="dot" style="--c:${esc(me.color)}"></span>${esc(me.name)}</span></div>
+      <p class="lobby-note" style="--i:3">Keep an eye on the big screen.</p>
       <div class="grow"></div>`
   },
 
@@ -263,20 +276,21 @@ const VIEWS = {
     const others = g.members.filter((m) => m.id !== y.me.id)
     const nameStr = esc(joinNames(others.map((m) => m.name)))
     return `<div data-cls="v-quest st" style="display:contents"></div>
-      <div class="topbar" style="--i:0">${timer(y)}</div>
+      <div class="topbar" style="--i:0"><div class="pair-badge">${groupBadge(g.emoji)}<span>Your pair badge</span></div>${timer(y)}</div>
       <div class="grow"></div>
       <div class="find" style="--i:1">
-        <div class="eyebrow">Find</div>
+        <div class="eyebrow">Say hello to</div>
         <div class="find-name ${nameStr.length > 14 ? 'long' : ''}">${nameStr}</div>
         <div class="find-pengs">${others.map((m) => `<div class="fp">${mini(m, 78)}<span>${esc(m.name)}</span></div>`).join('')}</div>
+        <p class="badge-help">Look for ${others.length > 1 ? 'people' : 'someone'} with your colour and badge.</p>
       </div>
       <div class="card quest-card" style="--i:2">
-        <div class="eyebrow">Icebreaker ${g.emoji}</div>
+        <div class="eyebrow">Something to talk about</div>
         <div class="quest-text">${esc(g.quest)}</div>
       </div>
       <div class="grow"></div>
-      <button class="btn btn-snap" style="--i:3" data-act="snap">📸 Snap your partner</button>
-      <input type="file" accept="image/*" capture="environment" data-file hidden />
+      <button class="btn btn-snap" style="--i:3" data-act="snap">${iconSVG('camera')} Take a photo</button>
+      <input type="file" accept="image/*" capture="user" data-file hidden />
       <div class="skip-row" style="--i:4"><button class="skip" data-act="skip" data-skip disabled>Skip</button></div>`
   },
 
@@ -287,14 +301,17 @@ const VIEWS = {
     return `<div data-cls="v-ended st" style="display:contents"></div>
       <div class="end-head" style="--i:0">
         ${peng({ stage: me.stage, color: me.color, accessory: me.accessory, size: 120, id: me.id, mood: 'happy' }, 'peng-hero')}
-        <div><div class="eyebrow">${esc(me.name)} the</div><div class="final-stage">${STAGE_LABEL[me.stage]} ${STAGE_EMOJI[me.stage]}</div>
+        <div><div class="eyebrow">${esc(me.name)} the</div><div class="final-stage">${STAGE_LABEL[me.stage]}</div>
         <div class="end-count">${n} icebreaker${n === 1 ? '' : 's'}</div></div>
       </div>
+      ${n ? '<h2 class="album-title">Your new penguin buds!</h2>' : ''}
       <div class="hist">${n ? hist.map((h, i) => `<article class="hcard" style="--i:${i + 1}">
-          <img src="${esc(h.photo)}" alt="" loading="lazy" />
+          <button class="hphoto" data-act="memory" data-index="${i}" aria-label="View photo of ${esc(joinNames(h.partners.map(p => p.name)))}"><img src="${esc(h.photo)}" alt="With ${esc(joinNames(h.partners.map(p => p.name)))}" loading="lazy" /></button>
           <div class="hmeta"><div class="hwho">${h.partners.map((p) => mini(p, 36)).join('')}<b>${esc(joinNames(h.partners.map((p) => p.name)))}</b></div>
           <div class="hq">${esc(h.question)}</div></div>
-        </article>`).join('') : '<p class="lead center" style="--i:1;margin-top:30px">Next time, go say hi 👋</p>'}</div>`
+        </article>`).join('') : '<p class="lead center" style="--i:1;margin-top:30px">No photos yet. There\u2019s always the next hello.</p>'}</div>
+      ${n ? `<button class="save-photos" data-act="save-all" disabled>${iconSVG('save')}<span>Getting photos...</span></button>
+        <p id="albumSaveStatus" class="save-status" role="status" hidden></p>` : ''}`
   },
 }
 
@@ -331,7 +348,7 @@ $('#stage').addEventListener('submit', (e) => {
   btn.textContent = 'Joining…'
   vibrate(20)
   autoJoinSent = true
-  if (!send({ type: 'join', name })) toast('Still connecting — hang tight 🐧')
+  if (!send({ type: 'join', name })) toast('Still connecting — hang tight')
   setTimeout(() => { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Join' } }, 4000)
 })
 
@@ -340,6 +357,8 @@ $('#stage').addEventListener('click', (e) => {
   if (!b || b.disabled) return
   const act = b.dataset.act
   if (act === 'snap') openCamera()
+  else if (act === 'memory') openMemory(Number(b.dataset.index))
+  else if (act === 'save-all') saveAlbum(albumPhotos().map(h => h.photo), b, $('#albumSaveStatus', viewEl))
   else if (act === 'skip') {
     b.disabled = true
     send({ type: 'skip' })
@@ -357,17 +376,132 @@ $('#stage').addEventListener('change', (e) => {
 })
 $('#cel').addEventListener('click', (e) => { if (e.target.closest('[data-act=dismiss]')) dismissCelebration() })
 
+function openMemory(index) {
+  const photo = [...(you?.me.history || [])].reverse()[index]
+  if (!photo) return
+  let dialog = $('#memory')
+  if (!dialog) {
+    dialog = document.createElement('dialog')
+    dialog.id = 'memory'
+    dialog.setAttribute('aria-label', 'Your photo')
+    dialog.innerHTML = `<form method="dialog"><button aria-label="Close photo">${iconSVG('close')}</button></form><img alt=""><p class="memory-names"></p><p class="memory-question"></p>
+      <button class="save-photos" id="memorySave" disabled>${iconSVG('save')}<span>Getting photo...</span></button>
+      <p class="save-status" role="status" hidden></p>`
+    document.body.append(dialog)
+    dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close() })
+    $('#memorySave', dialog).addEventListener('click', e => saveAlbum([dialog.dataset.photo], e.currentTarget, $('.save-status', dialog)))
+  }
+  dialog.dataset.photo = photo.photo
+  setSaveStatus($('.save-status', dialog), '')
+  dialog.querySelector('img').src = photo.photo
+  dialog.querySelector('img').alt = `With ${joinNames(photo.partners.map(p => p.name))}`
+  dialog.querySelector('.memory-names').textContent = joinNames(photo.partners.map(p => p.name))
+  dialog.querySelector('.memory-question').textContent = photo.question
+  dialog.showModal()
+  updateSaveControls()
+}
+
+function albumPhotos() {
+  const seen = new Set()
+  return [...(you?.me.history || [])].reverse().filter(h => {
+    if (!h.photo || seen.has(h.photo)) return false
+    seen.add(h.photo)
+    return true
+  })
+}
+
+function clearPhotoFiles() {
+  albumVersion++
+  photoFiles.clear()
+}
+
+function setSaveStatus(el, message, error = false) {
+  if (!el) return
+  el.textContent = message
+  el.hidden = !message
+  el.classList.toggle('error', error)
+  delete el.dataset.preparationError
+}
+
+function prepareAlbum(retryFailed = false) {
+  const version = albumVersion
+  for (const [index, photo] of albumPhotos().entries()) {
+    const previous = photoFiles.get(photo.photo)
+    if (previous && !(retryFailed && previous.error)) continue
+    const entry = { file: null, error: null }
+    photoFiles.set(photo.photo, entry)
+    preparePhotoFile(photo.photo, index + 1).then(file => { entry.file = file }).catch(error => {
+      entry.error = error
+      if (version === albumVersion) console.error('Could not prepare photo for saving', error)
+    }).finally(() => { if (version === albumVersion) updateSaveControls() })
+  }
+  updateSaveControls()
+}
+
+function updateSaveControls() {
+  if (you?.status !== 'ended') return
+  const update = (button, urls, status, all) => {
+    if (!button || busySaves.has(button)) return
+    const entries = urls.map(url => photoFiles.get(url))
+    const loading = entries.some(entry => !entry || (!entry.file && !entry.error))
+    const failed = entries.some(entry => entry?.error)
+    button.disabled = loading || !urls.length
+    const label = loading ? (all ? 'Getting photos...' : 'Getting photo...') : failed ? 'Try saving again' : all ? 'Save all photos' : 'Save photo'
+    button.innerHTML = `${iconSVG('save')}<span>${label}</span>`
+    if (failed) {
+      setSaveStatus(status, 'Could not load the photos. Check your connection and try again.', true)
+      status.dataset.preparationError = 'true'
+    } else if (status?.dataset.preparationError) setSaveStatus(status, '')
+  }
+  update($('[data-act=save-all]', viewEl), albumPhotos().map(h => h.photo), $('#albumSaveStatus', viewEl), true)
+  const dialog = $('#memory')
+  if (dialog?.open) update($('#memorySave', dialog), [dialog.dataset.photo], $('.save-status', dialog), false)
+}
+
+async function saveAlbum(urls, button, status) {
+  if (you?.status !== 'ended' || busySaves.has(button)) return
+  setSaveStatus(status, '')
+  const entries = urls.map(url => photoFiles.get(url))
+  if (entries.some(entry => !entry?.file)) { prepareAlbum(true); return }
+  const files = entries.map(entry => entry.file)
+  if (!files.length) return
+  const version = albumVersion
+  busySaves.add(button)
+  button.disabled = true
+  try {
+    // Files are prepared before the tap, preserving activation for the native share sheet.
+    if (navigator.share && navigator.canShare?.({ files })) {
+      await navigator.share({ files, title: 'Icebreakers photos' })
+    } else if (files.length === 1) {
+      downloadPhotoFile(files[0])
+    } else {
+      button.innerHTML = `${iconSVG('save')}<span>Packing photos...</span>`
+      const zip = await createPhotoZip(files)
+      if (version !== albumVersion) return
+      downloadPhotoFile(zip, 'icebreakers-photos.zip')
+    }
+  } catch (error) {
+    if (version !== albumVersion) return
+    if (error.name === 'AbortError') return
+    console.error('Could not save photos', error)
+    setSaveStatus(status, 'Could not open sharing or start the download. Please try again.', true)
+  } finally {
+    busySaves.delete(button)
+    if (version === albumVersion) updateSaveControls()
+  }
+}
+
 // ---------------------------------------------------------------- camera
-const cam = { stream: null, facing: 'environment', data: null, autoTimer: null, sending: false }
+const cam = { stream: null, facing: 'user', data: null, autoTimer: null, sending: false }
 function camEl() {
   let el = $('#cam')
   if (!el) {
     el = document.createElement('div')
     el.id = 'cam'
     el.innerHTML = `<video playsinline muted autoplay></video><img class="cam-shot" alt="" />
-      <div class="cam-top"><button class="cam-round" data-cam="close" aria-label="Close">✕</button><div class="cam-q" data-camq></div></div>
-      <div class="cam-bar cam-live"><span class="cam-side"></span><button class="shutter" data-cam="shoot" aria-label="Take photo"><i></i></button><button class="cam-round" data-cam="flip" aria-label="Flip camera">🔄</button></div>
-      <div class="cam-bar cam-review"><button class="btn btn-ghost" data-cam="retake">Retake</button><button class="btn btn-primary cam-send" data-cam="send"><i class="cam-prog"></i><span>Send ✓</span></button></div>
+      <div class="cam-top"><button class="cam-round" data-cam="close" aria-label="Close">${iconSVG('close')}</button><div class="cam-q" data-camq></div></div>
+      <div class="cam-bar cam-live"><span class="cam-side"></span><button class="shutter" data-cam="shoot" aria-label="Take photo"><i></i></button><button class="cam-round" data-cam="flip" aria-label="Flip camera">${iconSVG('flip')}</button></div>
+      <div class="cam-bar cam-review"><button class="btn btn-ghost" data-cam="retake">Retake</button><button class="btn btn-primary cam-send" data-cam="send"><i class="cam-prog"></i><span>Send ${iconSVG('check')}</span></button></div>
       <div class="cam-sending">Sending…</div>`
     document.body.append(el)
     el.addEventListener('click', (e) => {
@@ -448,7 +582,7 @@ function preview(data) {
   const prog = el.querySelector('.cam-prog')
   prog.classList.remove('run'); void prog.offsetWidth; prog.classList.add('run')
   clearTimeout(cam.autoTimer)
-  cam.autoTimer = setTimeout(sendPhoto, 1500)
+  if (MOCK !== 'camera') cam.autoTimer = setTimeout(sendPhoto, 1500)
 }
 function sendPhoto() {
   clearTimeout(cam.autoTimer)
@@ -493,13 +627,13 @@ function celebrate(ev) {
   const pOpts = { color: me.color, accessory: me.accessory, size: 240, id: me.id }
   $('#cel').innerHTML = `<div class="cel ${big ? '' : 'small'}" data-act="dismiss">
       <div class="rays"></div><canvas></canvas>
-      <div class="cel-top">${big ? 'LEVEL UP!' : 'Ice broken!'}</div>
+      <div class="cel-top">${big ? 'Look at you grow!' : 'A new friend!'}</div>
       <div class="cel-stagewrap">
         ${big ? `<div class="cel-old">${penguinSVG({ ...pOpts, stage: oldStage })}</div><div class="flash"></div>` : ''}
         <div class="cel-new">${penguinSVG({ ...pOpts, stage: newStage, mood: 'happy' })}</div>
         ${sparks}
       </div>
-      <div class="cel-msg">${big ? `You're now ${article(label)} <b>${label}</b> ${STAGE_EMOJI[newStage]}` : '+1 🧊'}</div>
+      <div class="cel-msg">${big ? `You're now ${article(label)} <b>${label}</b>` : '+1 new connection'}</div>
     </div>`
   const cel = $('#cel .cel')
   if (big) {
@@ -570,17 +704,6 @@ function confetti(canvas, count, delay) {
 
 // ---------------------------------------------------------------- mock harness (?mock=…)
 let mockState = null
-function mockPhoto(hue, label) {
-  const c = document.createElement('canvas')
-  c.width = 480; c.height = 360
-  const x = c.getContext('2d')
-  const g = x.createLinearGradient(0, 0, 480, 360)
-  g.addColorStop(0, `hsl(${hue} 80% 62%)`); g.addColorStop(1, `hsl(${(hue + 50) % 360} 75% 45%)`)
-  x.fillStyle = g; x.fillRect(0, 0, 480, 360)
-  x.font = '140px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'
-  x.fillText(label, 240, 180)
-  return c.toDataURL('image/jpeg', 0.7)
-}
 const MOCK_PEOPLE = [
   { id: 'p2', name: 'Sam', color: '#2ec4b6', accessory: 'beanie', stage: 'cracked' },
   { id: 'p3', name: 'Priya', color: '#ffbf3c', accessory: 'flower', stage: 'fluffy' },
@@ -589,7 +712,7 @@ const MOCK_PEOPLE = [
 ]
 function mockHistory() {
   const qs = ["Is a taco a sandwich? Settle it.", 'Which fruit has the worst personality?', 'What do pigeons gossip about?', 'Penguins unionise. What are their demands?']
-  return [[0], [1, 2], [3], [2]].map((ix, i) => ({ at: Date.now() - (4 - i) * 20000, question: qs[i], photo: mockPhoto(i * 80, ['🤳', '😄', '🧊', '🌮'][i]), partners: ix.map((k) => MOCK_PEOPLE[k]) }))
+  return [[0], [1, 2], [3], [2]].map((ix, i) => ({ at: Date.now() - (4 - i) * 20000, question: qs[i], photo: `/shared/demo-photo.svg?shot=phone-${i}`, partners: ix.map((k) => MOCK_PEOPLE[k]) }))
 }
 function mockMe(over = {}) {
   return { id: myId, name: 'Abdul', xp: 2, stage: 'chick', color: '#ff5d8f', accessory: 'scarf', groupId: null, online: true, bot: false, questsDone: 2, partnersMet: ['Sam', 'Priya'], history: [], ...over }
@@ -600,7 +723,7 @@ function mockGroup(n = 2) {
   return {
     id: 'g' + Math.random().toString(36).slice(2, 6), memberIds: [me.id, ...others.map((o) => o.id)],
     quest: n > 2 ? 'Penguins unionise. What are their demands?' : 'Which fruit has the worst personality?',
-    tier: n > 2 ? 3 : 2, color: ['#8f6bff', '#ff5d8f', '#13b3a0', '#ff8a1c', '#3f7dff'][(Math.random() * 5) | 0], emoji: EMOJI[1 + ((Math.random() * 7) | 0)],
+    tier: n > 2 ? 3 : 2, color: ['#8f6bff', '#ff5d8f', '#13b3a0', '#ff8a1c', '#3f7dff'][(Math.random() * 5) | 0], emoji: GROUP_BADGES[Math.floor(Math.random() * GROUP_BADGES.length)],
     createdAt: Date.now(),
     members: [{ id: me.id, name: me.name, color: me.color, accessory: me.accessory, stage: me.stage }, ...others],
   }
@@ -616,13 +739,18 @@ function mockInit(kind) {
       mockState = base
       const g = mockGroup(kind === 'trio' ? 3 : 2)
       if (kind === 'yellow') g.color = '#ffd23f'
-      if (kind === 'camera') setTimeout(openCamera, 600)
+      if (kind === 'camera') setTimeout(() => {
+        const image = new Image()
+        image.onload = () => { showCamera(); preview(encode(image, image.naturalWidth, image.naturalHeight)) }
+        image.onerror = () => toast('Could not load the practice photo', true)
+        image.src = '/shared/demo-photo.svg'
+      }, 600)
       return { ...base, status: 'quest', group: g, canSkipAt: Date.now() + (kind === 'trio' ? -1 : 6000) }
     }
     case 'levelup': return { ...base, event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'chick', quest: 'What do pigeons gossip about?' } }
     case 'emperor': return { ...base, me: mockMe({ xp: 5, stage: 'emperor', questsDone: 5 }), event: { kind: 'completed', xpGained: 1, leveledUp: true, newStage: 'emperor', quest: 'Is cereal a soup?' } }
     case 'xp': return { ...base, me: mockMe({ xp: 4, stage: 'fluffy', questsDone: 4 }), event: { kind: 'completed', xpGained: 1, leveledUp: false, newStage: 'fluffy', quest: 'Is cereal a soup?' } }
-    case 'ended': return { ...base, phase: 'finale', endsAt: null, status: 'ended', me: mockMe({ xp: 4, stage: 'fluffy', questsDone: 4, history: mockHistory() }) }
+    case 'ended': return { ...base, phase: 'finale', endsAt: null, status: 'ended', me: mockMe({ xp: 4, stage: 'fluffy', questsDone: 4, history: params.has('nophotos') ? [] : mockHistory() }) }
     case 'offline': setOnline(false); return base
     default: return base
   }

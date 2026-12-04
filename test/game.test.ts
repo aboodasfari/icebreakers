@@ -112,14 +112,36 @@ describe('pairing', () => {
       expect(g.memberIds.every(m => game.players.get(m)!.bot)).toBe(true)
   })
 
-  it('bots auto-complete', () => {
+  it('bots auto-complete with a sample photo in the same links, feed, and history as real photos', () => {
     game.addBots(2)
     game.start()
     tick()
     expect(game.groups.size).toBe(1)
     tick(18_500)
-    expect(game.questsCompleted).toBeGreaterThanOrEqual(1)
-    expect(game.links.length).toBeGreaterThanOrEqual(1)
+    expect(game.questsCompleted).toBe(1)
+    const photo = game.links[0].photo
+    expect(photo).toMatch(/^\/shared\/demo-photo\.svg\?shot=g/)
+    expect(game.feed.find(f => f.kind === 'complete')!.photo).toBe(photo)
+    for (const p of game.players.values()) {
+      expect(game.youFor(p.id).me.history[0].photo).toBe(photo)
+    }
+    const { events } = game.drain()
+    expect(events.size).toBe(2)
+    expect([...events.values()].every(e => e.kind === 'completed' && e.photo === photo)).toBe(true)
+  })
+
+  it('gives each bot photo its own URL and clears the album on reset', () => {
+    game.addBots(4)
+    game.start()
+    tick()
+    tick(18_500)
+    const photos = game.links.map(l => l.photo)
+    expect(photos).toHaveLength(2)
+    expect(new Set(photos).size).toBe(2)
+    game.reset()
+    expect(game.links).toEqual([])
+    expect(game.feed).toEqual([])
+    expect(game.players.size).toBe(0)
   })
 
   it('gives unique group colours and avoids quests members have done', () => {

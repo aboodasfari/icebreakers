@@ -1,29 +1,37 @@
 import { penguinSVG, STAGE_LABEL, penguinCSS } from '/shared/penguin.js'
+import { iconSVG, groupBadge } from '/shared/art.js'
 import { W, H, drawBackground, randomWalkPoint, clampWalk, FLOE } from './bg.js'
 import * as S from './audio.js'
 import { createMock } from './mock.js'
 import * as PH from './photos.js'
+import { createLights } from './lights.js'
 
 const $ = (s) => document.querySelector(s)
 const stage = $('#stage'), colony = $('#colony'), linksSvg = $('#links')
-const bgCv = $('#bg'), fxCv = $('#fx')
+const bgCv = $('#bg'), fxCv = $('#fx'), lightCv = $('#lights'), worldEl = $('#world')
 const bg = bgCv.getContext('2d'), fx = fxCv.getContext('2d')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 const params = new URLSearchParams(location.search)
 const MOCK = params.get('mock')
+const DEV = params.has('mock') || params.get('dev') === '1'
+const SKIP_FINALE_INTRO = !!MOCK && params.get('view') === 'gallery'
 const rand = (a, b) => a + Math.random() * (b - a)
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const STAGE_SCALE = { egg: 0.62, cracked: 0.7, chick: 0.82, fluffy: 0.94, emperor: 1.1 }
 
 if (penguinCSS) { const st = document.createElement('style'); st.textContent = penguinCSS; document.head.appendChild(st) }
+document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = iconSVG(el.dataset.icon) })
 
 // ---------------------------------------------------------------- scaling
 let pxK = 1
 function fit() {
-  const s = Math.min(innerWidth / W, innerHeight / H)
+  const toolbar = document.querySelector('#devNav')
+  const reserved = toolbar ? toolbar.offsetHeight + 20 : 0
+  const s = Math.min(innerWidth / W, (innerHeight - reserved) / H)
+  stage.style.top = `calc(50% + ${reserved / 2}px)`
   stage.style.transform = `translate(${-W * s / 2}px, ${-H * s / 2}px) scale(${s})`
   pxK = clamp(s * (devicePixelRatio || 1), 0.75, 2)
-  for (const c of [bgCv, fxCv]) { c.width = Math.round(W * pxK); c.height = Math.round(H * pxK) }
+  for (const c of [bgCv, fxCv, lightCv]) { c.width = Math.round(W * pxK); c.height = Math.round(H * pxK) }
 }
 addEventListener('resize', fit)
 fit()
@@ -38,9 +46,9 @@ const groupsSeen = new Map()   // id -> group (with meeting point), kept after t
 const activeGroups = new Map()
 const feedSeen = new Set()
 let firstWorld = true
-let finaleAt = 0
 let top5 = []
 let shake = 0
+let finaleToken = 0
 
 const svgNS = 'http://www.w3.org/2000/svg'
 const glowG = document.createElementNS(svgNS, 'g'), coreG = document.createElementNS(svgNS, 'g')
@@ -53,10 +61,10 @@ function baseSize(n) { return n > 85 ? 62 : n > 60 ? 70 : n > 36 ? 80 : 92 }
 function makeSprite(p, drop) {
   const el = document.createElement('div')
   el.className = 'pg'
-  el.innerHTML = `<div class="pg-shadow"></div><div class="pg-halo"></div><div class="pg-body"><div class="pg-art"></div></div><div class="pg-emoji"></div><div class="pg-crown">👑</div><div class="pg-name"></div>`
+  el.innerHTML = `<div class="pg-shadow"></div><div class="pg-halo"></div><div class="pg-body"><div class="pg-art"></div></div><div class="pg-badge"></div><div class="pg-crown">${iconSVG('crown')}</div><div class="pg-name"></div>`
   const s = {
     id: p.id, el, body: el.querySelector('.pg-body'), art: el.querySelector('.pg-art'), shadow: el.querySelector('.pg-shadow'),
-    nameEl: el.querySelector('.pg-name'), emojiEl: el.querySelector('.pg-emoji'),
+    nameEl: el.querySelector('.pg-name'), badgeEl: el.querySelector('.pg-badge'),
     x: 0, y: 0, tx: 0, ty: 0, face: 1, h: 0, vh: 0, sq: 0, ph: Math.random() * 6, seed: Math.random() * 6,
     nextWander: 0, speed: 0, stage: null, acc: null, color: null, group: null, landed: !drop, named: false, recent: 0,
   }
@@ -79,23 +87,29 @@ function renderArt(s, p, pop) {
 
 // ---------------------------------------------------------------- links
 function pairKey(a, b) { return a < b ? a + '|' + b : b + '|' + a }
-const PASTEL = ['#5cf2b0', '#a77bff', '#4fc3ff', '#ff8fc7', '#ffd36b', '#7cf0ff']
+const THREADS = ['#367588', '#546c95', '#4d847b', '#927363', '#737d9c']
 function addLink(l, animate) {
   const key = pairKey(l.a, l.b)
   if (linkEls.has(key)) return null
   let color = null
   for (const g of groupsSeen.values()) if (g.memberIds.includes(l.a) && g.memberIds.includes(l.b)) color = g.color
-  if (!color) color = PASTEL[linkEls.size % PASTEL.length]
-  const glow = document.createElementNS(svgNS, 'line'), core = document.createElementNS(svgNS, 'line')
-  glow.setAttribute('stroke', color); glow.setAttribute('class', 'lk-glow')
-  core.setAttribute('stroke', color); core.setAttribute('class', 'lk-core')
+  if (!color) color = THREADS[linkEls.size % THREADS.length]
+  const glow = document.createElementNS(svgNS, 'path'), core = document.createElementNS(svgNS, 'path')
+  const knot = document.createElementNS(svgNS, 'circle')
+  glow.setAttribute('class', 'lk-glow')
+  core.setAttribute('class', 'lk-core')
+  knot.setAttribute('class', 'lk-knot')
+  knot.setAttribute('r', '4')
+  knot.setAttribute('fill', color)
+  core.style.setProperty('--thread-color', color)
+  if (animate) { core.classList.add('recent'); knot.classList.add('recent') }
   for (const ln of [glow, core]) {
     ln.setAttribute('pathLength', '1'); ln.setAttribute('stroke-linecap', 'round')
-    ln.style.strokeDasharray = '1'
+    ln.style.strokeDasharray = '1 1'
     ln.style.strokeDashoffset = animate && !reduced ? '1' : '0'
   }
-  glowG.appendChild(glow); coreG.appendChild(core)
-  const rec = { a: l.a, b: l.b, glow, core, color }
+  glowG.appendChild(glow); coreG.append(core, knot)
+  const rec = { a: l.a, b: l.b, glow, core, knot, color, born: performance.now(), recent: animate }
   linkEls.set(key, rec)
   if (animate && !reduced) requestAnimationFrame(() => requestAnimationFrame(() => {
     for (const ln of [glow, core]) { ln.style.transition = 'stroke-dashoffset 1.1s cubic-bezier(.22,1,.36,1)'; ln.style.strokeDashoffset = '0' }
@@ -138,7 +152,8 @@ function drawStar(ctx, x, y, r, rot) {
 function onWorld(w) {
   skew = w.now - Date.now()
   const prevPhase = phase
-  if (w.phase !== phase) setPhase(w.phase, prevPhase)
+  const changedPhase = w.phase !== phase
+  if (changedPhase) setPhase(w.phase, prevPhase)
   world = w
   const n = w.players.length
   stage.style.setProperty('--w', baseSize(n) + 'px')
@@ -171,7 +186,9 @@ function onWorld(w) {
   // groups
   const nowIds = new Set(w.groups.map(g => g.id))
   for (const g of w.groups) {
-    if (!activeGroups.has(g.id)) {
+    let rec = activeGroups.get(g.id)
+    const membershipChanged = !rec || rec.memberIds.join(',') !== g.memberIds.join(',')
+    if (!rec) {
       const mem = g.memberIds.map(id => sprites.get(id)).filter(Boolean)
       // meet at a point between the first member and the group centre, so penguins visibly walk to each other
       let mx = 0, my = 0
@@ -179,12 +196,20 @@ function onWorld(w) {
       const a0 = mem[0] || { x: FLOE.cx, y: FLOE.cy }
       const pt = clampWalk({ x: a0.x * 0.75 + (mx / (mem.length || 1)) * 0.25, y: a0.y * 0.75 + (my / (mem.length || 1)) * 0.25 })
       keepOut(pt)
-      const rec = { ...g, mx: pt.x, my: pt.y }
+      rec = { ...g, mx: pt.x, my: pt.y }
       activeGroups.set(g.id, rec); groupsSeen.set(g.id, rec)
-      mem.forEach((m, i) => {
-        m.group = rec; m.gi = i; m.gn = mem.length
+    }
+    if (membershipChanged) {
+      rec.memberIds = g.memberIds
+      g.memberIds.forEach((id, i) => {
+        const m = sprites.get(id)
+        if (!m) return
+        m.group = rec; m.gi = i; m.gn = g.memberIds.length
         m.el.style.setProperty('--gc', g.color)
-        m.emojiEl.textContent = g.emoji
+        if (m.badgeEl.dataset.mark !== g.emoji) {
+          m.badgeEl.innerHTML = groupBadge(g.emoji)
+          m.badgeEl.dataset.mark = g.emoji
+        }
         m.el.classList.toggle('lead', i === 0)
         m.el.classList.add('grouped')
       })
@@ -212,6 +237,7 @@ function onWorld(w) {
   }
   if (newLinks) { S.linkChime(); bumpEl($('#connCount')) }
   $('#connCount').textContent = w.links.length
+  linksSvg.style.setProperty('--thread-opacity', String(Math.max(0.13, 0.42 - w.links.length * 0.0015)))
 
   updatePhotos(w)
   updateFeed(w.feed)
@@ -219,7 +245,10 @@ function onWorld(w) {
   updateLobby(w)
   updateQR(w.joinUrl)
   updateNames()
-  if (phase === 'finale') layoutFinale()
+  if (phase === 'finale') {
+    if (changedPhase) startFinale(prevPhase)
+    else layoutFinale()
+  }
   firstWorld = false
 }
 
@@ -291,7 +320,7 @@ function updateFeed(items) {
     d.className = 'feed-item'; d.dataset.kind = it.kind
     const pc = it.kind === 'complete' ? parseComplete(it.text) : null
     const txt = document.createElement('span')
-    txt.textContent = pc && pc.names ? `🧊 ${pc.names} broke the ice` : it.text
+    txt.textContent = pc && pc.names ? `${pc.names} said hello` : it.text
     if (it.photo) {
       const im = document.createElement('img')
       im.className = 'thumb'; im.alt = ''; im.src = it.photo
@@ -359,88 +388,388 @@ function updateNames() {
 }
 
 // ---------------------------------------------------------------- phases
-function banner(text) {
+function banner(text, duration = 2200, kind = '') {
   const b = $('#banner'); b.textContent = text
+  b.style.setProperty('--banner-duration', `${duration}ms`)
+  b.classList.toggle('slam', kind === 'slam')
   b.classList.remove('show'); void b.offsetWidth; b.classList.add('show')
 }
 
 function setPhase(p, prev) {
+  clearCeremony()
+  finaleToken++
   phase = p
+  // Music sits out the finale until the winners are on their blocks.
+  S.setMusic({ lobby: 'lobby', quests: 'play' }[p] || null)
   stage.dataset.phase = p
+  for (const panel of document.querySelectorAll('.panel-phase')) {
+    const visible = panel.id === ({ lobby: 'lobby', quests: 'hud', finale: 'finale' })[p]
+    panel.inert = !visible
+    panel.setAttribute('aria-hidden', String(!visible))
+  }
   renderKeys()
   if (p === 'lobby') {
     clearLinks(); activeGroups.clear(); groupsSeen.clear()
-    $('#podium').replaceChildren(); $('#spots').replaceChildren(); $('#feed').replaceChildren(); $('#board').replaceChildren()
-    feedSeen.clear(); PH.clearPhotos(); PH.resetWallVisibility(); crownToken++
+    $('#feed').replaceChildren(); $('#board').replaceChildren()
+    feedSeen.clear(); PH.clearPhotos(); PH.resetWallVisibility()
     for (const s of sprites.values()) { s.el.classList.remove('crowned', 'grouped'); s.group = null; const pt = randomWalkPoint(Math.random, 1330); s.tx = pt.x; s.ty = pt.y }
     if (prev) banner('Fresh ice!')
   }
   if (p === 'quests') {
-    $('#podium').replaceChildren(); $('#spots').replaceChildren(); PH.resetWallVisibility(); crownToken++
-    for (const s of sprites.values()) s.el.classList.remove('crowned')
+    PH.leaveFinale(); PH.resetWallVisibility()
     if (prev === 'lobby') { banner('Break the ice!'); S.whoosh(); confetti(960, 1080, 80, 0.6) }
-  }
-  if (p === 'finale') {
-    finaleAt = performance.now()
-    if (prev) { banner("Time's up!"); S.whoosh() }
-    const tok = ++crownToken
-    const ok = () => phase === 'finale' && tok === crownToken
-    // memory wall first (if there are photos), then it settles behind the huddle and the podium rises
-    setTimeout(() => {
-      if (!ok()) return
-      const ms = PH.showMosaic()
-      if (ms) S.whoosh()
-      setTimeout(() => { if (!ok()) return; PH.settleMosaic(); crownTop3() }, ms ? ms + 1600 : 0)
-    }, prev ? 2300 : 400)
   }
 }
 
-let crownToken = 0
-const PODIUM = [{ x: 960, h: 190, col: '#ffd34d', place: '1st' }, { x: 730, h: 150, col: '#dfe8f5', place: '2nd' }, { x: 1190, h: 124, col: '#ffb27a', place: '3rd' }]
-let podiumIds = []
+// ---------------------------------------------------------------- finale ceremony
+// Time's up -> the night's connections light up -> house lights down while the crowd gathers
+// behind three ice blocks -> searchlights hunt the crowd and snap onto each winner (3rd to 1st),
+// who hops out and jumps onto their block -> house lights back up, photo album follows.
+const lights = createLights(lightCv)
+const CX = 900, FLOOR = 905, ARC_Y = 790
+const PODIUM = [
+  { x: CX, h: 190, medal: '#f2c35b', ink: '#7a5508', light: '255,214,140', place: 'First place', side: 0 },
+  { x: CX - 235, h: 138, medal: '#cfdbe8', ink: '#44586e', light: '205,225,255', place: 'Second place', side: -1 },
+  { x: CX + 235, h: 104, medal: '#e7a77a', ink: '#73401c', light: '255,186,140', place: 'Third place', side: 1 },
+]
+const T = { RECAP: 1900, CROWD: 5300, LIGHTS: 7600, FIRST_SWEEP: 8200, SWEEP: 2300, SWEEP_TOP: 3300, BLACKOUT: 320, HOLD: 1300, HOLD_TOP: 1600, JUMP: 950, NEXT: 900, COMPLETE: 1800, GALLERY: 9000 }
+const cer = { crowd: false, entries: [], sweep: null }
+const finaleTimers = new Set()
+
+function finaleLater(delay, fn) {
+  const token = finaleToken
+  const timer = setTimeout(() => {
+    finaleTimers.delete(timer)
+    if (phase === 'finale' && token === finaleToken && !PH.isGalleryOpen()) fn()
+  }, delay)
+  finaleTimers.add(timer)
+}
+function hopLater(s, delay, v) { if (!reduced) { s.hopAt = performance.now() + delay; s.hopV = v } }
+const crowd = () => [...sprites.values()].filter(s => !s.podium)
+
+// Flat ice block in the floe's palette: lit top, front face with a shaded facet, two side bands,
+// highlight strokes and a medal disc for the place.
+function blockSVG(h, n) {
+  const top = 24, bottom = h + top, band = bottom - 14, P = PODIUM[n - 1]
+  const cy = top + Math.min(64, (band - top) / 2), cx = 104
+  return `<svg class="pod-art" viewBox="0 0 230 ${bottom + 14}" width="230" height="${bottom + 14}" aria-hidden="true">
+<ellipse cx="117" cy="${bottom + 2}" rx="132" ry="11" fill="rgba(3,10,28,.35)"/>
+<path d="M0 ${top}L14 0H216L230 ${top}Z" fill="#eef8ff"/>
+<rect x="0" y="${top}" width="230" height="${band - top}" fill="#d7ecfb"/>
+<path d="M170 ${top}H230V${band}H198Z" fill="#9fcbe9"/>
+<rect x="0" y="${band}" width="230" height="7" fill="#79bde3"/>
+<rect x="0" y="${band + 7}" width="230" height="7" fill="#4f93c4"/>
+<path d="M40 ${top - 10}H150M18 ${top + 14}l46-4" stroke="#fff" stroke-opacity=".9" stroke-width="4" stroke-linecap="round" fill="none"/>
+<path d="M150 ${band - 22}l14 8 22-5" stroke="rgba(120,170,215,.5)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="${cx}" cy="${cy + 4}" r="31" fill="${P.ink}"/>
+<circle cx="${cx}" cy="${cy}" r="31" fill="${P.medal}"/>
+<circle cx="${cx}" cy="${cy}" r="23" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="3"/>
+<text x="${cx}" y="${cy + 13}" text-anchor="middle" font-family="Fredoka, sans-serif" font-weight="700" font-size="38" fill="${P.ink}">${n}</text>
+</svg>`
+}
+
 function layoutFinale() {
   if (!world) return
-  const list = ranked(world.players)
-  podiumIds = list.slice(0, 3).map(p => p.id)
-  const rest = list.slice(3)
-  const n = rest.length
-  const sp = baseSize(n) * 0.5
-  rest.forEach((p, i) => {
-    const s = sprites.get(p.id); if (!s) return
-    const r = sp * Math.sqrt(i + 0.6), a = i * 2.39996
-    s.tx = 960 + Math.cos(a) * r * 1.25; s.ty = 610 + Math.sin(a) * r * 0.6
-  })
-  podiumIds.forEach((id, i) => { const s = sprites.get(id); if (s) { s.tx = PODIUM[i].x; s.ty = 1080 - PODIUM[i].h + 4 } })
-  const total = world.players.length
-  const np = PH.photoCount()
-  $('#headline').innerHTML = `<em>${total}</em> penguin${total === 1 ? '' : 's'} · <i>${world.links.length}</i> connection${world.links.length === 1 ? '' : 's'}` + (np ? ` · <b>${np}</b> photo${np === 1 ? "" : "s"}` : '')
+  const rest = ranked(world.players).map(p => sprites.get(p.id)).filter(s => s && !s.podium)
+  const winners = new Map(cer.entries.filter(e => e.sprite && !e.sprite.podium).map(e => [e.sprite, [0.56, 0.2, 0.82][e.rank]]))
+  const others = rest.filter(s => !winners.has(s))
+  const gap = baseSize(world.players.length) * 0.84
+  const a0 = Math.PI - 0.12, a1 = Math.PI * 2 + 0.12
+  let left = rest.length, row = 0, oi = 0
+  while (left > 0) {
+    const rx = 540 + row * 64, ry = 160 + row * 38
+    const cap = Math.max(1, Math.floor((a1 - a0) * Math.sqrt((rx * rx + ry * ry) / 2) / gap))
+    const count = Math.min(cap, left)
+    const slots = Array.from({ length: count }, (_, k) => (k + 0.5) / count)
+    if (row === 0) for (const [s, f] of winners) {
+      const k = slots.reduce((best, v, i) => Math.abs(v - f) < Math.abs(slots[best] - f) ? i : best, 0)
+      place(s, slots.splice(k, 1)[0])
+    }
+    for (const f of slots) if (oi < others.length) place(others[oi++], f)
+    left -= count; row++
+    function place(s, f) {
+      const a = a0 + (a1 - a0) * f
+      const pt = clampWalk({ x: CX + Math.cos(a) * rx, y: Math.max(540, ARC_Y + Math.sin(a) * ry) })
+      s.tx = pt.x; s.ty = pt.y
+    }
+  }
+  const total = world.players.length, np = PH.photoCount()
+  $('#headline').textContent = 'Nice to meet you.'
+  $('#roundSummary').textContent = `${total} penguin${total === 1 ? '' : 's'} \u00b7 ${world.links.length} new connection${world.links.length === 1 ? '' : 's'}`
+  $('#photoTotal').textContent = np
 }
-function crownTop3() {
-  if (!world) return
+
+function buildPodium() {
+  const pod = $('#podium'), labels = $('#podiumLabels')
+  pod.replaceChildren(); labels.replaceChildren()
+  const top = world ? ranked(world.players).filter(p => p.xp > 0).slice(0, 3) : []
+  cer.entries = top.map((p, i) => {
+    const P = PODIUM[i], el = document.createElement('div')
+    el.className = `pod rank-${i}`
+    el.style.left = P.x + 'px'; el.style.top = (FLOOR - P.h - 24) + 'px'
+    el.innerHTML = blockSVG(P.h, i + 1)
+    // Labels sit above the lighting layer so they stay readable in the dark.
+    const label = document.createElement('div')
+    label.className = `pod-label rank-${i}`
+    label.style.left = P.x + 'px'; label.style.top = FLOOR + 'px'
+    label.innerHTML = '<div class="pname"></div><div class="pxp"></div>'
+    label.querySelector('.pname').textContent = p.name
+    label.querySelector('.pxp').textContent = `${p.xp} icebreaker${p.xp === 1 ? '' : 's'}`
+    pod.append(el); labels.append(label)
+    return { rank: i, P, player: p, sprite: sprites.get(p.id), block: el, label, landed: false, follow: false }
+  }).filter(e => e.sprite)
+}
+
+function startFinale(prev) {
+  buildPodium()
   layoutFinale()
-  const pod = $('#podium'), spots = $('#spots')
-  pod.replaceChildren(); spots.replaceChildren()
-  const players = new Map(world.players.map(p => [p.id, p]))
-  podiumIds.forEach((id, i) => {
-    const P = PODIUM[i], p = players.get(id)
-    const spot = document.createElement('div'); spot.className = 'spot'; spot.style.left = P.x + 'px'; spot.style.top = (1080 - P.h - 1000 + 40) + 'px'
-    spots.appendChild(spot)
-    const d = document.createElement('div'); d.className = 'pod'
-    d.style.left = P.x + 'px'; d.style.top = (1080 - P.h) + 'px'; d.style.height = P.h + 'px'; d.style.background = P.col
-    d.innerHTML = `<div class="place">${P.place}</div><div class="pname"></div><div class="pxp">${p ? p.xp : 0} xp</div>`
-    d.querySelector('.pname').textContent = p ? p.name : ''
-    pod.appendChild(d)
-    setTimeout(() => {
-      spot.classList.add('on'); d.classList.add('on')
-      const s = sprites.get(id); if (s) s.el.classList.add('crowned')
-      sparkle(P.x, 1080 - P.h - 80, '#ffd34d', 36, 1.2)
-    }, 300 + (2 - i) * 450)
-  })
-  setTimeout(() => {
-    S.fanfare(); shake = 10
-    confetti(160, 1080, 140); confetti(1760, 1080, 140); confetti(960, 1080, 100, 0.5)
-  }, 300 + 3 * 450)
+  if (!prev || SKIP_FINALE_INTRO) { settleCeremony(); PH.enterFinale(SKIP_FINALE_INTRO, 8000); return }
+  stage.dataset.ceremony = 'timesup'
+  for (const s of sprites.values()) { s.tx = s.x; s.ty = s.y; s.speed = 0 }
+  banner("Time's up!", 2200, 'slam')
+  S.whistle()
+  shake = 8
+  finaleLater(T.RECAP, recap)
+  finaleLater(T.CROWD, gather)
+  let t = T.FIRST_SWEEP
+  if (cer.entries.length) {
+    finaleLater(T.LIGHTS, lightsDown)
+    for (const e of [...cer.entries].reverse()) {
+      const top = e.rank === 0, sweep = reduced ? 900 : top ? T.SWEEP_TOP : T.SWEEP
+      finaleLater(t, () => startSweep(sweep))
+      t += sweep
+      finaleLater(t, () => findWinner(e))
+      t += top ? T.HOLD_TOP : T.HOLD
+      finaleLater(t, () => jumpWinner(e))
+      t += reduced ? 0 : T.JUMP
+      if (!top) t += T.NEXT
+    }
+    finaleLater(t + T.COMPLETE, completeCeremony)
+  } else {
+    t = T.CROWD + 1500
+    finaleLater(t, completeCeremony)
+  }
+  PH.enterFinale(false, t + T.GALLERY)
 }
+
+function recap() {
+  stage.dataset.ceremony = 'recap'
+  for (const r of linkEls.values()) {
+    const a = sprites.get(r.a), b = sprites.get(r.b)
+    const mid = a && b ? (a.x + b.x) / 2 : W / 2
+    const delay = reduced ? '0s' : `${(mid / W * 1.3).toFixed(2)}s`
+    for (const el of [r.core, r.glow, r.knot]) { el.style.setProperty('--d', delay); el.style.setProperty('--thread-color', r.color) }
+  }
+  linksSvg.classList.add('recap')
+  lights.setDark(0.5, 900)
+  S.recapChimes(1.5)
+  const box = $('#recap'), num = box.querySelector('.recap-num'), total = world ? world.links.length : 0
+  const players = world ? world.players.length : 0, photos = PH.photoCount()
+  box.querySelector('.recap-lbl').textContent = total === 1 ? 'new connection' : 'new connections'
+  box.querySelector('.recap-sub').textContent = [`${players} penguin${players === 1 ? '' : 's'}`, photos && `${photos} photo${photos === 1 ? '' : 's'}`].filter(Boolean).join(' \u00b7 ')
+  box.hidden = false
+  requestAnimationFrame(() => box.classList.add('show'))
+  const t0 = performance.now(), token = finaleToken, dur = reduced ? 0 : 1500
+  const count = (now) => {
+    if (token !== finaleToken) return
+    const u = dur ? Math.min(1, (now - t0) / dur) : 1
+    num.textContent = Math.round(total * (1 - Math.pow(1 - u, 3)))
+    if (u < 1) requestAnimationFrame(count)
+  }
+  requestAnimationFrame(count)
+}
+
+function gather() {
+  stage.dataset.ceremony = 'gather'
+  $('#recap').classList.remove('show')
+  linksSvg.classList.add('faded')
+  lights.setDark(cer.entries.length ? 0.62 : 0.3, 1400)
+  cer.crowd = true
+  layoutFinale()
+}
+
+function lightsDown() {
+  stage.dataset.ceremony = 'dark'
+  S.lightsDown()
+  lights.setDark(0.88, 220)
+  $('#podium').classList.add('show')
+}
+
+// Front-row point on the crowd's horseshoe; row can be fractional.
+function arcPoint(a, row) {
+  return { x: CX + Math.cos(a) * (540 + row * 64), y: Math.max(540, ARC_Y + Math.sin(a) * (160 + row * 38)) }
+}
+
+function startSweep(dur) {
+  stage.dataset.ceremony = 'search'
+  $('#winnerAnnouncement').classList.add('out')
+  if (reduced) return
+  S.drumroll(dur / 1000)
+  S.spotlight()
+  const bs = baseSize(sprites.size)
+  cer.sweep = { t0: performance.now(), dur, a: rand(0, 6), b: rand(0, 6), out: false }
+  for (const [id, sx] of [['sweepA', 180], ['sweepB', 1640]]) {
+    const p = arcPoint(Math.PI * 1.5, 0.6)
+    lights.snap(id, { ...p, sx, rgb: '226,236,255', pool: bs * 1.05 }, false)
+    lights.get(id).target = 0.8
+  }
+}
+
+function updateSweep(dt, now) {
+  const sw = cer.sweep
+  if (!sw) return
+  const u = (now - sw.t0) / sw.dur
+  const speed = 1.3 + 5.2 * u * u
+  sw.a += dt * speed; sw.b += dt * speed * 1.23
+  const span = (Math.PI + 0.1) / 2
+  lights.set('sweepA', arcPoint(Math.PI * 1.5 + Math.sin(sw.a) * span, 0.5 + 0.4 * Math.sin(sw.a * 0.7)))
+  lights.set('sweepB', arcPoint(Math.PI * 1.5 + Math.sin(sw.b + 2) * span, 1.1 + 0.5 * Math.sin(sw.b * 0.6)))
+  if (!sw.out && now - sw.t0 > sw.dur - T.BLACKOUT) {
+    sw.out = true
+    lights.off('sweepA', 40); lights.off('sweepB', 40)
+  }
+}
+
+function announce(e) {
+  const box = $('#winnerAnnouncement')
+  box.style.setProperty('--award-color', e.P.medal)
+  box.querySelector('.winner-place').textContent = e.P.place
+  box.querySelector('.winner-name').textContent = e.player.name
+  box.querySelector('.winner-score').textContent = `${e.player.xp} icebreaker${e.player.xp === 1 ? '' : 's'}`
+  box.hidden = false
+  box.classList.remove('in', 'out'); void box.offsetWidth; box.classList.add('in')
+}
+
+function findWinner(e) {
+  const s = e.sprite
+  cer.sweep = null; lights.off('sweepA', 40); lights.off('sweepB', 40)
+  stage.dataset.ceremony = 'found'
+  const bs = baseSize(sprites.size), big = e.rank === 0
+  lights.snap(`win${e.rank}`, { x: s.x, y: s.y, sx: s.x + e.P.side * 420, rgb: e.P.light, pool: bs * 1.15 }, reduced)
+  e.follow = true
+  s.el.style.setProperty('--medal', e.P.medal)
+  s.el.classList.add('found')
+  S.crash(big); S.spotlight()
+  finaleLater(220, () => S.applause(big ? 2.6 : 2, big ? 1 : 0.7))
+  announce(e)
+  hopLater(s, 60, 880); hopLater(s, 640, 700)
+  for (const o of crowd()) if (o !== s && Math.hypot(o.x - s.x, (o.y - s.y) * 1.6) < 300) hopLater(o, rand(150, 600), rand(360, 560))
+}
+
+function jumpWinner(e) {
+  const s = e.sprite, P = e.P
+  const to = { x: P.x, y: FLOOR - P.h - 10 }
+  s.podium = true; s.speed = 0; s.hopAt = 0
+  s.el.style.setProperty('--light-color', P.light)
+  s.el.classList.add('podium-penguin')
+  s.el.classList.toggle('first', e.rank === 0)
+  $('#podiumWinners').append(s.el)
+  if (reduced) { Object.assign(s, { x: to.x, y: to.y, tx: to.x, ty: to.y, h: 0, vh: 0 }); landWinner(e); return }
+  s.face = to.x >= s.x ? 1 : -1
+  s.sq = -0.2
+  const token = finaleToken
+  s.jump = { t0: performance.now(), dur: T.JUMP, fx: s.x, fy: s.y, tx: to.x, ty: to.y, peak: 230 + Math.abs(to.x - s.x) * 0.14, land: () => { if (token === finaleToken && phase === 'finale') landWinner(e) } }
+  S.whoosh()
+}
+
+function landWinner(e, quiet = false) {
+  if (e.landed) return
+  e.landed = true; e.follow = false
+  const s = e.sprite, P = e.P, bs = baseSize(sprites.size)
+  s.x = s.tx = P.x; s.y = s.ty = FLOOR - P.h - 10; s.h = 0; s.vh = 0; s.face = P.side > 0 ? -1 : 1
+  s.el.classList.remove('found')
+  e.block.classList.add('lit'); e.label.classList.add('lit')
+  if (e.rank === 0) s.el.classList.add('crowned')
+  lights.set(`win${e.rank}`, { x: P.x, y: s.y, sx: P.x + P.side * 300, rgb: P.light, floor: P.h + 10, pool: 200, target: 1 })
+  if (quiet) return
+  s.sq = 0.3
+  dust(s.x, s.y)
+  S.podiumLanding(e.rank)
+  sparkle(P.x, s.y - 90, P.medal, e.rank === 0 ? 50 : 26)
+  shake = e.rank === 0 ? 6 : 3
+  if (e.rank === 0) celebrate()
+}
+
+function celebrate() {
+  confetti(150, H, 150); confetti(1770, H, 150)
+  finaleLater(650, () => { confetti(520, H, 70, 0.7); confetti(1300, H, 70, 0.7) })
+  S.applause(5.5, 1.25)
+  for (const o of crowd()) { hopLater(o, rand(80, 700), rand(420, 720)); setTimeout(() => hopLater(o, rand(0, 500), rand(300, 560)), 1300) }
+  lights.setDark(0.32, 2400)
+  linksSvg.classList.add('back')
+}
+
+function completeCeremony() {
+  stage.dataset.ceremony = 'complete'
+  $('#winnerAnnouncement').classList.add('out')
+  $('#recap').classList.remove('show')
+  S.setMusic('gallery')
+  renderKeys()
+}
+
+// Jump straight to the finished tableau: used on refresh, album previews and skipping to Photos.
+function settleCeremony() {
+  for (const timer of finaleTimers) clearTimeout(timer)
+  finaleTimers.clear()
+  S.stopFinale()
+  cer.sweep = null; cer.crowd = true
+  lights.off('sweepA', 40); lights.off('sweepB', 40)
+  layoutFinale()
+  for (const s of crowd()) { s.x = s.tx; s.y = s.ty; s.h = 0; s.vh = 0; s.hopAt = 0; s.landed = true }
+  linksSvg.classList.add('recap', 'faded', 'back')
+  $('#recap').classList.remove('show'); $('#recap').hidden = true
+  $('#podium').classList.add('show')
+  for (const e of cer.entries) {
+    const s = e.sprite
+    s.jump = null; s.podium = true
+    s.el.style.setProperty('--light-color', e.P.light)
+    s.el.classList.add('podium-penguin')
+    s.el.classList.toggle('first', e.rank === 0)
+    $('#podiumWinners').append(s.el)
+    landWinner(e, true)
+  }
+  lights.setDark(0.32)
+  lights.settle()
+  stage.dataset.ceremony = 'complete'
+  $('#winnerAnnouncement').hidden = true
+  S.setMusic('gallery')
+  renderKeys()
+}
+
+function clearCeremony() {
+  for (const timer of finaleTimers) clearTimeout(timer)
+  finaleTimers.clear()
+  S.stopFinale()
+  for (const s of sprites.values()) {
+    s.hopAt = 0
+    if (s.jump) { s.jump = null; s.h = 0; s.vh = 0 }
+    if (!s.podium && !s.el.classList.contains('found')) continue
+    colony.append(s.el)
+    delete s.podium
+    s.el.classList.remove('podium-penguin', 'first', 'crowned', 'found')
+  }
+  cer.entries = []; cer.sweep = null; cer.crowd = false
+  $('#podium').replaceChildren(); $('#podiumLabels').replaceChildren(); $('#podium').classList.remove('show')
+  lights.clear()
+  linksSvg.classList.remove('recap', 'faded', 'back')
+  $('#recap').classList.remove('show'); $('#recap').hidden = true
+  $('#winnerAnnouncement').hidden = true
+  $('#countdown').hidden = true; lastSec = -1
+  delete stage.dataset.ceremony
+}
+
+function updateCeremony(dt, now) {
+  updateSweep(dt, now)
+  for (const e of cer.entries) if (e.follow) lights.set(`win${e.rank}`, { x: e.sprite.x, y: e.sprite.y })
+}
+
+stage.addEventListener('finale-gallery-open', () => { if (stage.dataset.ceremony !== 'complete') settleCeremony() })
+addEventListener('dev-preview-replay', e => {
+  if (MOCK !== 'finale' || SKIP_FINALE_INTRO || !mock) return
+  e.preventDefault()
+  enableSound()
+  mock.host('rewind')
+})
 
 // ---------------------------------------------------------------- simulation + render loop
 let last = performance.now()
@@ -448,7 +777,9 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now
   const t = now / 1000
   step(dt, now, t)
+  updateCeremony(dt, now)
   drawBg(t)
+  lights.render(dt, now, pxK)
   drawFx(dt, t)
   drawLinks()
   updateTimer()
@@ -461,6 +792,7 @@ function step(dt, now, t) {
   const bs = baseSize(n)
   const fin = phase === 'finale'
   for (const s of arr) {
+    if (s.podium) continue
     // choose target
     if (fin) { /* targets set by layoutFinale */ }
     else if (s.group) {
@@ -482,7 +814,8 @@ function step(dt, now, t) {
       s.nextWander = now + rand(2500, 7000)
     }
     const dx = s.tx - s.x, dy = s.ty - s.y, d = Math.hypot(dx, dy)
-    const maxSp = fin ? 260 : s.group ? 140 : (s.stage === 'egg' ? 30 : 55)
+    if (fin && cer.crowd && d <= 3 && !s.el.classList.contains('found')) s.face = s.x < CX ? 1 : -1
+    const maxSp = fin ? (cer.crowd ? 260 : 0) : s.group ? 140 : (s.stage === 'egg' ? 30 : 55)
     const want = d > 3 ? Math.min(maxSp, d * (fin ? 1.6 : 2.5)) : 0
     s.speed += (want - s.speed) * Math.min(1, dt * 5)
     if (d > 0.5 && s.landed) {
@@ -501,12 +834,13 @@ function step(dt, now, t) {
     const q = keepOut(clampWalk({ x: g.mx, y: g.my })); g.mx = q.x; g.my = q.y
   }
   // gentle separation
-  if (!fin || now - finaleAt > 0) {
+  if (!fin || cer.crowd) {
     const minD = bs * (fin ? 0.5 : 0.62), LR = bs * 2.2
     for (let i = 0; i < n; i++) {
       const a = arr[i]
       for (let j = i + 1; j < n; j++) {
         const b = arr[j]
+        if (a.podium || b.podium) continue
         const dx = b.x - a.x, dy = (b.y - a.y) * 1.6
         const d2 = dx * dx + dy * dy
         if (!fin && d2 < LR * LR && d2 > 0.01 && (!a.group || !b.group)) {
@@ -526,8 +860,14 @@ function step(dt, now, t) {
   }
   for (const s of arr) {
     if (!fin) keepOut(clampWalk(s))
-    // drop-in physics
-    if (!s.landed || s.h > 0 || s.vh !== 0) {
+    if (s.hopAt && now >= s.hopAt) { s.hopAt = 0; s.vh = -s.hopV; s.h = Math.max(s.h, 0.01); s.sq = -0.12 }
+    if (s.jump) {
+      // winner's leap from the crowd onto their block: straight-line glide with a parabolic arc
+      const j = s.jump, u = Math.min(1, (now - j.t0) / j.dur), e = u * u * (3 - 2 * u) * 0.35 + u * 0.65
+      s.x = j.fx + (j.tx - j.fx) * e; s.y = j.fy + (j.ty - j.fy) * e
+      s.h = j.peak * 4 * u * (1 - u); s.vh = 0
+      if (u >= 1) { s.jump = null; s.h = 0; j.land() }
+    } else if (!s.landed || s.h > 0 || s.vh !== 0) {
       s.vh += 2600 * dt; s.h -= s.vh * dt
       if (s.h <= 0) {
         s.h = 0
@@ -568,13 +908,22 @@ function keepOut(p) {
 }
 
 function drawLinks() {
+  const now = performance.now()
   for (const r of linkEls.values()) {
     const a = sprites.get(r.a), b = sprites.get(r.b)
-    if (!a || !b) { r.glow.style.display = r.core.style.display = 'none'; continue }
-    const ay = a.y - 24, by = b.y - 24
+    if (!a || !b) { r.glow.style.display = r.core.style.display = r.knot.style.display = 'none'; continue }
+    const ay = a.y - 4, by = b.y - 4
+    const bend = Math.min(64, Math.hypot(a.x - b.x, ay - by) * 0.12)
+    const cx = (a.x + b.x) / 2, cy = (ay + by) / 2 + bend
+    const d = `M${a.x.toFixed(1)} ${ay.toFixed(1)} Q${cx.toFixed(1)} ${cy.toFixed(1)} ${b.x.toFixed(1)} ${by.toFixed(1)}`
     for (const ln of [r.glow, r.core]) {
-      ln.setAttribute('x1', a.x.toFixed(1)); ln.setAttribute('y1', ay.toFixed(1))
-      ln.setAttribute('x2', b.x.toFixed(1)); ln.setAttribute('y2', by.toFixed(1))
+      ln.setAttribute('d', d)
+    }
+    r.knot.setAttribute('cx', cx.toFixed(1))
+    r.knot.setAttribute('cy', ((ay + by) / 2 + bend / 2).toFixed(1))
+    if (r.recent && now - r.born > 6500) {
+      r.recent = false
+      r.core.classList.remove('recent'); r.knot.classList.remove('recent')
     }
   }
 }
@@ -590,22 +939,24 @@ let ff = 0
 const firstFrames = () => ff++ < 3
 
 function drawFx(dt, t) {
-  const ox = shake > 0.2 && !reduced ? rand(-shake, shake) : 0, oy = shake > 0.2 && !reduced ? rand(-shake, shake) : 0
+  // A smooth, decaying wobble in whole pixels: random per-frame jitter and sub-pixel offsets
+  // make thin lines and penguin outlines shimmer.
+  const ox = shake > 0.5 && !reduced ? Math.round(Math.sin(t * 44) * shake) : 0
+  const oy = shake > 0.5 && !reduced ? Math.round(Math.sin(t * 31 + 1) * shake * 0.6) : 0
   shake *= Math.pow(0.02, dt)
-  stage.style.setProperty('--shake', `${ox}px,${oy}px`)
-  colony.style.transform = ox || oy ? `translate(${ox}px,${oy}px)` : ''
-  linksSvg.style.transform = colony.style.transform
+  worldEl.style.transform = ox || oy ? `translate(${ox}px,${oy}px)` : ''
   fx.setTransform(pxK, 0, 0, pxK, 0, 0)
   fx.clearRect(0, 0, W, H)
   // snow
   fx.fillStyle = '#ffffff'
   const wind = Math.sin(t * 0.2) * 14
+  const dim = 1 - lights.dark * 0.75, lit = lights.dark > 0.05
   for (const f of flakes) {
     f.y += dt * (24 + f.z * 50)
     f.x += dt * (wind + Math.sin(t * 0.8 + f.p) * 12)
     if (f.y > H + 5) { f.y = -5; f.x = Math.random() * W }
     if (f.x > W + 5) f.x = -5; if (f.x < -5) f.x = W + 5
-    fx.globalAlpha = 0.25 + f.z * 0.5
+    fx.globalAlpha = Math.min(1, (0.25 + f.z * 0.5) * dim + (lit ? lights.glow(f.x, f.y) * 0.9 : 0))
     fx.beginPath(); fx.arc(f.x, f.y, 1 + f.z * 2.6, 0, Math.PI * 2); fx.fill()
   }
   // particles
@@ -644,6 +995,12 @@ function updateTimer() {
     const tm = $('.timer')
     tm.classList.toggle('low', sec <= 20 && sec > 10)
     tm.classList.toggle('crit', sec <= 10)
+    const cd = $('#countdown')
+    if (sec >= 1 && sec <= 5 && world.endsAt) {
+      cd.textContent = sec; cd.hidden = false
+      cd.classList.remove('tick'); void cd.offsetWidth; cd.classList.add('tick')
+      S.countdownTick(sec === 1)
+    } else cd.hidden = true
   }
 }
 
@@ -670,27 +1027,40 @@ function host(action, count) {
 let resetArmed = 0
 function renderKeys() {
   const armed = performance.now() < resetArmed
-  const space = phase === 'lobby' ? 'start' : phase === 'quests' ? 'end round' : null
+  const space = phase === 'lobby' ? 'Start' : phase === 'quests' ? 'End round' : null
+  const sound = !S.isUnlocked() ? 'Sound on' : S.isMuted() ? 'Unmute' : 'Mute'
   $('#keys').innerHTML = [
     space && `<span><kbd>Space</kbd>${space}</span>`,
-    `<span class="${armed ? 'armed' : ''}"><kbd>R</kbd>${armed ? 'press again to reset' : 'reset'}</span>`,
-    `<span><kbd>B</kbd>+40 bots</span>`,
-    `<span><kbd>M</kbd>${S.isUnlocked() ? 'mute' : 'sound'}</span>`,
-    `<span><kbd>F</kbd>fullscreen</span>`,
+    `<span class="${armed ? 'armed' : ''}"><kbd>R</kbd>${armed ? 'Press again to reset' : 'Reset'}</span>`,
+    DEV && phase !== 'finale' && `<span><kbd>B</kbd>+40 Bots</span>`,
+    `<span><kbd>M</kbd>${sound}</span>`,
+    `<span><kbd>F</kbd>Fullscreen</span>`,
+    phase === 'finale' && `<span><kbd>G</kbd>Photos / Huddle</span>`,
   ].filter(Boolean).join('')
 }
-function enableSound() { S.unlock(); setTimeout(() => { if (S.isUnlocked()) $('#soundChip').classList.add('hide'); renderKeys() }, 50) }
+// The chip starts hidden; it only appears if a gesture still didn't get audio running.
+function enableSound() { S.unlock(); setTimeout(() => { $('#soundChip').classList.toggle('hide', S.isUnlocked()); renderKeys() }, 300) }
 $('#soundChip').addEventListener('click', (e) => { e.stopPropagation(); enableSound() })
 addEventListener('pointerdown', enableSound)
+// Autoplay-permitted browsers (site setting / kiosk flag) start sound without a gesture;
+// otherwise the first click or key press starts it.
+S.unlock()
+S.onUnlock(() => { $('#soundChip').classList.add('hide'); renderKeys() })
 addEventListener('keydown', (e) => {
   if (e.repeat) return
+  if (PH.handleKey(e)) return
+  if (e.target instanceof Element && e.target.closest('button') && (e.code === 'Space' || e.code === 'Enter')) return
   enableSound()
   if (e.code === 'Space') { e.preventDefault(); if (phase === 'lobby') host('start'); else if (phase === 'quests') host('end') }
   else if (e.code === 'KeyR') {
     if (performance.now() < resetArmed) { resetArmed = 0; host('reset') } else { resetArmed = performance.now() + 2000; setTimeout(renderKeys, 2050) }
     renderKeys()
-  } else if (e.code === 'KeyB') host('bots', 40)
-  else if (e.code === 'KeyM') { const m = S.toggleMute(); banner(m ? '🔇' : '🔊') }
+  } else if (e.code === 'KeyB' && DEV) host('bots', 40)
+  else if (e.code === 'KeyM') {
+    const muted = S.toggleMute()
+    banner(muted ? 'Sound off' : 'Sound on')
+    renderKeys()
+  }
   else if (e.code === 'KeyF') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {}) }
 })
 

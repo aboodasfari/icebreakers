@@ -126,7 +126,7 @@ function tierFor(stage: Stage): 1 | 2 | 3 {
 }
 
 const STAGE_LABEL: Record<Stage, string> = {
-  egg: 'an egg', cracked: 'a cracked egg', chick: 'a chick 🐣', fluffy: 'a fluffy penguin', emperor: 'an Emperor 👑',
+  egg: 'an egg', cracked: 'a cracked egg', chick: 'a chick', fluffy: 'a fluffy penguin', emperor: 'an Emperor',
 }
 
 interface Player {
@@ -340,7 +340,7 @@ export class Game {
       const after = stageFor(p.xp)
       const leveledUp = after !== before
       if (leveledUp) {
-        if (after === 'emperor') this.addFeed(`${p.name} became an Emperor 👑`, 'emperor')
+        if (after === 'emperor') this.addFeed(`${p.name} became an Emperor`, 'emperor')
         else this.addFeed(`${p.name} grew into ${STAGE_LABEL[after]}`, 'levelup')
       }
       p.groupId = null
@@ -383,7 +383,8 @@ export class Game {
       return
     }
     for (const g of [...this.groups.values()])
-      if (g.autoCompleteAt !== null && now >= g.autoCompleteAt) this.completeGroup(g)
+      if (g.autoCompleteAt !== null && now >= g.autoCompleteAt)
+        this.completeGroup(g, `/shared/demo-photo.svg?shot=${g.id}`)
     this.pairPool(now, false)
     this.pairPool(now, true)
   }

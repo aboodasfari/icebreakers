@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Icebreakers — Big Screen</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧊</text></svg>" />
+<link rel="icon" href="/shared/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Patrick+Hand&display=swap" rel="stylesheet">
@@ -13,13 +13,30 @@
 </head>
 <body>
 <div id="stage" data-phase="lobby">
-  <canvas id="bg"></canvas>
-  <svg id="links" viewBox="0 0 1920 1080" preserveAspectRatio="none"></svg>
-  <div id="mosaic"></div>
-  <div id="spots"></div>
-  <div id="podium"></div>
-  <div id="colony"></div>
-  <canvas id="fx"></canvas>
+  <div id="world">
+    <canvas id="bg"></canvas>
+    <svg id="links" viewBox="0 0 1920 1080" preserveAspectRatio="none"></svg>
+    <div id="colony"></div>
+    <div id="podium"></div>
+    <div id="podiumWinners"></div>
+    <canvas id="lights"></canvas>
+    <div id="podiumLabels"></div>
+    <canvas id="fx"></canvas>
+  </div>
+  <section id="mosaic" aria-label="Round photo gallery" hidden>
+    <div class="gallery-grid" id="galleryGrid"></div>
+    <div class="gallery-empty" id="galleryEmpty" hidden>
+      <div data-icon="camera"></div>
+      <h2>No photos this round.</h2>
+      <p>There's still a whole huddle of new friends.</p>
+    </div>
+    <nav class="gallery-pager" aria-label="Photo pages">
+      <button id="galleryPrev" class="round-control" aria-label="Previous photo page" data-icon="left"></button>
+      <span id="galleryPage" aria-live="polite"></span>
+      <button id="galleryNext" class="round-control" aria-label="Next photo page" data-icon="right"></button>
+      <button id="galleryPlay" class="gallery-play" aria-label="Pause slideshow"><span data-icon="pause"></span><span>Pause</span></button>
+    </nav>
+  </section>
   <div id="wall"></div>
   <div id="pops"></div>
 
@@ -27,8 +44,7 @@
   <section id="lobby" class="panel-phase">
     <div class="title-wrap">
       <h1 class="title"><span class="t1">Ice</span><span class="t2">breakers</span></h1>
-      <p class="tagline">Find your match · break the ice · level up</p>
-      <p class="subtitle">Scan to join 📸</p>
+      <p class="subtitle">Scan to join the huddle</p>
       <div class="ticker"><span class="tick-num" id="lobbyCount">0</span><span class="tick-lbl" id="lobbyLbl">penguins on the ice</span></div>
     </div>
     <div class="qr-card big">
@@ -40,12 +56,14 @@
   <!-- quests HUD -->
   <section id="hud" class="panel-phase">
     <div class="brand"><span class="t1">Ice</span><span class="t2">breakers</span></div>
+    <div class="pair-hint">Pairs share a colour and badge.</div>
     <div class="stat-chip"><span id="connCount">0</span> connections made</div>
+    <div id="countdown" class="countdown" aria-hidden="true" hidden></div>
     <div class="timer">
       <svg viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="52"/><circle class="ring" id="ring" cx="60" cy="60" r="52" pathLength="1"/></svg>
       <div class="timer-txt" id="timerTxt">1:30</div>
     </div>
-    <div class="board glass"><h3>Top 5</h3><ol id="board"></ol></div>
+    <div class="board glass"><h3>Making friends</h3><ol id="board"></ol></div>
     <div class="feed" id="feed"></div>
     <div class="qr-card small">
       <div class="qr" id="qrSmall"></div>
@@ -56,14 +74,43 @@
   <!-- finale -->
   <section id="finale" class="panel-phase">
     <div class="headline" id="headline"></div>
-    <div class="subhead">The ice is officially broken. Thanks for playing! 🐧</div>
+    <div class="subhead" id="roundSummary"></div>
+    <div id="recap" class="recap" aria-live="polite" hidden>
+      <div class="recap-num">0</div>
+      <div class="recap-lbl">new connections</div>
+      <div class="recap-sub"></div>
+    </div>
+    <div id="finaleCue" class="finale-cue" hidden>Your photos are up next<span></span></div>
+    <div id="winnerAnnouncement" class="winner-announcement" aria-live="polite" hidden>
+      <div class="winner-place"></div>
+      <div class="winner-name"></div>
+      <div class="winner-score"></div>
+    </div>
+    <div class="finale-views" role="group" aria-label="Round views">
+      <button id="showGallery" aria-pressed="true"><span data-icon="gallery"></span>Photos <span id="photoTotal">0</span></button>
+      <button id="showColony" aria-pressed="false"><span data-icon="colony"></span>The huddle</button>
+    </div>
   </section>
 
+  <section id="photoDetail" role="dialog" aria-modal="true" aria-label="Photo viewer" hidden>
+    <button id="photoClose" class="detail-close"><span data-icon="left"></span>All photos</button>
+    <div class="detail-photo"><img id="detailImage" alt=""></div>
+    <div class="detail-meta">
+      <p class="detail-number" id="detailNumber"></p>
+      <h2 id="detailNames"></h2>
+      <p id="detailCaption"></p>
+      <nav class="detail-nav" aria-label="Browse photos">
+        <button id="photoPrev" class="round-control" aria-label="Previous photo" data-icon="left"></button>
+        <button id="photoNext" class="round-control" aria-label="Next photo" data-icon="right"></button>
+      </nav>
+    </div>
+  </section>
   <div id="banner"></div>
   <div class="keys" id="keys"></div>
-  <button class="sound-chip" id="soundChip">🔈 Click to enable sound</button>
+  <button class="sound-chip hide" id="soundChip"><span data-icon="sound"></span>Enable sound</button>
   <div class="conn" id="conn">Reconnecting…</div>
 </div>
 <script type="module" src="/screen/main.js"></script>
+<script type="module" src="/shared/dev-nav.js"></script>
 </body>
 </html>
