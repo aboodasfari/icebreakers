@@ -258,6 +258,24 @@ describe('skip & disconnect', () => {
 })
 
 describe('phases', () => {
+  it('host sets round length in the lobby only, snapped and clamped', () => {
+    game.host('duration', 182_000)
+    expect(game.roundMs).toBe(180_000)
+    expect(game.world('').roundMs).toBe(180_000)
+    game.host('duration', 1_000)
+    expect(game.roundMs).toBe(30_000)
+    game.host('duration', 'nope')
+    expect(game.roundMs).toBe(30_000)
+    game.host('duration', 99 * 60_000)
+    expect(game.roundMs).toBe(15 * 60_000)
+    game.start()
+    expect(game.endsAt).toBe(t + 15 * 60_000)
+    game.host('duration', 60_000)
+    expect(game.roundMs).toBe(15 * 60_000)
+    game.reset()
+    expect(game.roundMs).toBe(15 * 60_000)
+  })
+
   it('start/end/reset', () => {
     game.join('a', '  Alice  ')
     expect(game.players.get('a')!.name).toBe('Alice')
@@ -266,7 +284,7 @@ describe('phases', () => {
     expect(game.phase).toBe('lobby')
     game.start()
     expect(game.phase).toBe('quests')
-    expect(game.endsAt).toBe(t + 90_000)
+    expect(game.endsAt).toBe(t + 5 * 60_000)
     expect(game.youFor('a').status).toBe('waiting')
     game.end()
     expect(game.phase).toBe('finale')
@@ -279,11 +297,11 @@ describe('phases', () => {
     expect(game.links.length).toBe(0)
   })
 
-  it('times out to finale after 90s and dissolves groups', () => {
+  it('times out to finale after 5 min and dissolves groups', () => {
     startWith('a', 'b')
     tick()
     expect(game.groups.size).toBe(1)
-    t += 90_000
+    t += 5 * 60_000
     game.tick(t)
     expect(game.phase).toBe('finale')
     expect(game.groups.size).toBe(0)

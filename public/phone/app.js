@@ -1,6 +1,6 @@
 import { penguinSVG, penguinCSS, STAGES, STAGE_LABEL, stageForXp } from '../shared/penguin.js'
 import { iconSVG, groupBadge, GROUP_BADGES } from '../shared/art.js'
-import { preparePhotoFile, createPhotoZip, downloadPhotoFile } from './save-photos.js'
+import { preparePhotoFile, createPhotoZip, downloadPhotoFile } from '/shared/save-photos.js'
 
 // ---------------------------------------------------------------- utils
 const $ = (s, r = document) => r.querySelector(s)

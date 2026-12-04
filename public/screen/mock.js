@@ -13,7 +13,7 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)]
 
 const params = new URLSearchParams(location.search)
 export function createMock(mode, n, onWorld) {
-  const w = { type: 'world', phase: 'lobby', endsAt: null, now: Date.now(), joinUrl: location.origin + '/', players: [], groups: [], links: [], feed: [], stats: { quests: 0, players: 0 } }
+  const w = { type: 'world', phase: 'lobby', endsAt: null, now: Date.now(), roundMs: 300000, joinUrl: location.origin + '/', players: [], groups: [], links: [], feed: [], stats: { quests: 0, players: 0 } }
   let seq = 0, gseq = 0
   const feed = (text, kind, photo) => { w.feed.push({ id: 'f' + seq++, at: Date.now(), text, kind, ...(photo ? { photo } : {}) }); if (w.feed.length > 30) w.feed.shift() }
   const addPlayer = (xp = 0, bot = false) => {
@@ -67,9 +67,10 @@ export function createMock(mode, n, onWorld) {
     onWorld(JSON.parse(JSON.stringify(w)))
   }
   function host(action, count = 40) {
-    if (action === 'start' && w.phase === 'lobby') { w.phase = 'quests'; w.endsAt = Date.now() + 90000; w.players.forEach(p => p.waitedAt = Date.now()) }
+    if (action === 'start' && w.phase === 'lobby') { w.phase = 'quests'; w.endsAt = Date.now() + w.roundMs; w.players.forEach(p => p.waitedAt = Date.now()) }
     else if (action === 'end' && w.phase === 'quests') { w.phase = 'finale'; w.endsAt = null; w.groups = []; w.players.forEach(p => p.groupId = null) }
     else if (action === 'reset') { w.phase = 'lobby'; w.endsAt = null; w.groups = []; w.links = []; w.feed = []; w.players = []; met.clear(); w.stats.quests = 0 }
+    else if (action === 'duration' && w.phase === 'lobby') w.roundMs = Math.max(30000, Math.min(900000, Math.round(count / 15000) * 15000))
     else if (action === 'rewind') { w.phase = 'quests'; w.endsAt = Date.now() + 5500; w.groups = []; w.players.forEach(p => p.groupId = null) }
     else if (action === 'bots') for (let i = 0; i < count; i++) addPlayer(0, true)
     tick()

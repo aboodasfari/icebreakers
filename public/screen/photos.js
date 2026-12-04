@@ -1,4 +1,5 @@
 import { iconSVG } from '/shared/art.js'
+import { preparePhotoFile, createPhotoZip, downloadPhotoFile } from '/shared/save-photos.js'
 
 // Live polaroids become a browsable album when the round ends.
 const $ = (s) => document.querySelector(s)
@@ -236,6 +237,7 @@ function scheduleCycle() {
   clearTimeout(cycleTimer)
   const many = photos.length > PAGE_SIZE
   $('#galleryPlay').hidden = !many
+  $('#gallerySave').hidden = !photos.length
   $('#galleryPlay').innerHTML = `${iconSVG(playing ? 'pause' : 'play')}<span>${playing ? 'Pause' : 'Play'}</span>`
   $('#galleryPlay').setAttribute('aria-label', playing ? 'Pause slideshow' : 'Play slideshow')
   $('#galleryPage').setAttribute('aria-live', playing && many ? 'off' : 'polite')
@@ -338,6 +340,7 @@ export function handleKey(e) {
     return true
   }
   if (e.code === 'KeyG') { isGalleryOpen() ? showColony() : showGallery() }
+  else if (e.code === 'KeyS') saveAll()
   else if (isGalleryOpen() && e.code === 'ArrowLeft') changePage(-1)
   else if (isGalleryOpen() && e.code === 'ArrowRight') changePage(1)
   else return false
@@ -351,6 +354,41 @@ grid.addEventListener('click', e => {
 })
 $('#galleryPrev').addEventListener('click', () => changePage(-1))
 $('#galleryNext').addEventListener('click', () => changePage(1))
+// Host download: every photo from the round in one ZIP, named by who's in it.
+let saving = false
+const slug = (text) => text.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
+function saveLabel(text, icon = 'save') {
+  $('#gallerySave').innerHTML = `${iconSVG(icon)}<span>${text}</span>`
+}
+export async function saveAll() {
+  if (saving || !finale || !photos.length) return
+  saving = true
+  const button = $('#gallerySave')
+  button.disabled = true
+  const files = []
+  try {
+    for (const [i, p] of photos.entries()) {
+      saveLabel(`Packing ${i + 1} of ${photos.length}`)
+      try {
+        const file = await preparePhotoFile(p.url, i + 1)
+        const name = slug(p.names || '')
+        files.push(name ? new File([file], file.name.replace(/(\.\w+)$/, `-${name}$1`), { type: file.type }) : file)
+      } catch (err) { console.warn('Skipped photo', p.url, err) }
+    }
+    if (!files.length) throw new Error('No photos could be downloaded')
+    const day = new Date().toISOString().slice(0, 10)
+    downloadPhotoFile(await createPhotoZip(files), `icebreakers-photos-${day}.zip`)
+    saveLabel(files.length === photos.length ? `Saved ${files.length}` : `Saved ${files.length} of ${photos.length}`, 'check')
+  } catch (err) {
+    console.warn(err)
+    saveLabel('Save failed, try again')
+  } finally {
+    saving = false
+    button.disabled = false
+    setTimeout(() => { if (!saving) saveLabel('Save all') }, 4000)
+  }
+}
+$('#gallerySave').addEventListener('click', saveAll)
 $('#galleryPlay').addEventListener('click', () => { playing = !playing; scheduleCycle() })
 $('#photoClose').addEventListener('click', () => closePhoto())
 $('#photoPrev').addEventListener('click', () => openPhoto(selected - 1))

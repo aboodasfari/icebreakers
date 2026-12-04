@@ -153,8 +153,10 @@ function onWorld(w) {
   skew = w.now - Date.now()
   const prevPhase = phase
   const changedPhase = w.phase !== phase
+  const prevRound = world?.roundMs
   if (changedPhase) setPhase(w.phase, prevPhase)
   world = w
+  if (changedPhase || w.roundMs !== prevRound) renderKeys()
   const n = w.players.length
   stage.style.setProperty('--w', baseSize(n) + 'px')
   colony.style.setProperty('--w', baseSize(n) + 'px')
@@ -980,12 +982,14 @@ function drawFx(dt, t) {
   fx.globalAlpha = 1
 }
 
-const QUEST_MS = 90000
+const QUEST_MS = 300000
+const roundMs = () => world?.roundMs || QUEST_MS
+const fmtTime = (ms) => { const sec = Math.round(ms / 1000); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` }
 let lastSec = -1
 function updateTimer() {
   if (phase !== 'quests' || !world) return
-  const left = world.endsAt ? Math.max(0, world.endsAt - (Date.now() + skew)) : QUEST_MS
-  const total = Math.max(QUEST_MS, left)
+  const left = world.endsAt ? Math.max(0, world.endsAt - (Date.now() + skew)) : roundMs()
+  const total = Math.max(roundMs(), left)
   const ring = $('#ring')
   ring.style.strokeDashoffset = String(1 - left / total)
   const sec = Math.ceil(left / 1000)
@@ -1031,11 +1035,13 @@ function renderKeys() {
   const sound = !S.isUnlocked() ? 'Sound on' : S.isMuted() ? 'Unmute' : 'Mute'
   $('#keys').innerHTML = [
     space && `<span><kbd>Space</kbd>${space}</span>`,
+    phase === 'lobby' && `<span><kbd>&larr;</kbd><kbd>&rarr;</kbd>Round ${fmtTime(roundMs())}</span>`,
     `<span class="${armed ? 'armed' : ''}"><kbd>R</kbd>${armed ? 'Press again to reset' : 'Reset'}</span>`,
     DEV && phase !== 'finale' && `<span><kbd>B</kbd>+40 Bots</span>`,
     `<span><kbd>M</kbd>${sound}</span>`,
     `<span><kbd>F</kbd>Fullscreen</span>`,
     phase === 'finale' && `<span><kbd>G</kbd>Photos / Huddle</span>`,
+    phase === 'finale' && PH.photoCount() > 0 && `<span><kbd>S</kbd>Save all photos</span>`,
   ].filter(Boolean).join('')
 }
 // The chip starts hidden; it only appears if a gesture still didn't get audio running.
@@ -1055,6 +1061,9 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyR') {
     if (performance.now() < resetArmed) { resetArmed = 0; host('reset') } else { resetArmed = performance.now() + 2000; setTimeout(renderKeys, 2050) }
     renderKeys()
+  } else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && phase === 'lobby') {
+    e.preventDefault()
+    host('duration', roundMs() + (e.code === 'ArrowRight' ? 15000 : -15000))
   } else if (e.code === 'KeyB' && DEV) host('bots', 40)
   else if (e.code === 'KeyM') {
     const muted = S.toggleMute()

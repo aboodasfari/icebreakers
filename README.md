@@ -1,6 +1,6 @@
 # Icebreakers
 
-A meet-and-greet party game for events. Everyone joins on their phone and gets a penguin egg. During a 90-second round, the game pairs people up. Each pair finds each other by their matching colour and badge, answers a silly icebreaker question together, and takes a selfie. Every new friend helps your penguin grow, from egg to emperor.
+A meet-and-greet party game for events. Everyone joins on their phone and gets a penguin egg. During a timed round (5 minutes by default), the game pairs people up. Each pair finds each other by their matching colour and badge, answers a silly icebreaker question together, and takes a selfie. Every new friend helps your penguin grow, from egg to emperor.
 
 A big screen shows the whole huddle live. At the end, the top three penguins get a podium ceremony, then everyone's photos play as a slideshow. Players can save their photos from their phone.
 
@@ -33,7 +33,7 @@ The tunnel prints a link like `https://something-random.trycloudflare.com`.
 1. On the big screen, open that link with `/screen` on the end, for example `https://something-random.trycloudflare.com/screen`. Open it through the tunnel link, not `localhost`, because the QR code uses whatever address the screen is on.
 2. Click once on the screen to turn the sound on.
 3. Players scan the QR code to join.
-4. Press **Space** to start the round.
+4. Optionally press **Left / Right** to change the round length, then press **Space** to start.
 
 ## Host controls (on `/screen`)
 
@@ -43,11 +43,13 @@ The tunnel prints a link like `https://something-random.trycloudflare.com`.
 | R (twice) | Reset: clears all players and photos |
 | M | Mute or unmute |
 | F | Fullscreen |
+| Left / Right | Change the round length in the lobby (15-second steps) |
 | G | Switch between photos and penguins after the game |
+| S | After the game, save every photo as one ZIP |
 
 ## Good to know
 
-- **Nothing is saved.** Players and photos live only in memory. Restarting `npm run dev` or pressing Reset wipes them, so remind players to save their photos first.
+- **Nothing is saved.** Players and photos live only in memory. Restarting `npm run dev` or pressing Reset wipes them, so save the photos (S, or Save all in the album) and remind players to save theirs first.
 - **The link changes.** Each `npm run tunnel` gives a new link, and players need the new one.
 - **There's no host login.** Anyone who opens `/screen` can control the game, so keep that link to yourself.
 

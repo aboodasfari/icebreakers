@@ -47,7 +47,7 @@ The emoji claim code has been **removed** — groups are confirmed by a photo.
 | `join` | player | `{name}` | register / rename. Server replies with `you`. Re-sent automatically on reconnect (server keeps identity by id). |
 | `photo` | player | `{data: string}` | `data:image/jpeg;base64,...` (jpeg/png/webp, ≤150KB decoded). Sender must be in an active group → whole group completes (trust-based). Photo served at `GET /photo/<photoId>?room=main`. |
 | `skip` | player | `{}` | abandon current icebreaker (allowed ≥10s after group created); group dissolves, all back to queue, no XP. |
-| `host` | screen | `{action:'start'\|'end'\|'reset'\|'bots', count?:number}` | host controls. `bots` adds `count` (default 40) bot players. |
+| `host` | screen | `{action:'start'\|'end'\|'reset'\|'bots'\|'duration', count?:number}` | host controls. `bots` adds `count` (default 40) bot players. `duration` sets the round length to `count` ms (lobby only; snapped to 15 s steps, clamped to 30 s–15 min). |
 
 (`complete` and the `?claim=` URL flow are removed.)
 
@@ -94,7 +94,7 @@ On a plain reconnect where the server returns `status:'unjoined'` (e.g. DO resta
 
 ## Server rules (summary — see spec)
 
-- Quest phase lasts 90 000 ms. When it ends → `finale` (groups dissolved, players `ended`).
+- Quest phase lasts `roundMs` (default 300 000 ms (5 min), set by the host in the lobby; `world` includes `roundMs`). When it ends → `finale` (groups dissolved, players `ended`).
 - `start` only from lobby; `end` from quests → finale; `reset` → empty lobby: ALL players removed (humans and bots), groups/links/feed/photos cleared; players get `{type:'reset'}`.
 - During `lobby`, joined players have status `lobby`. During `quests`, unmatched → `waiting`.
 - Pairing tick every 500ms: FIFO; you are NEVER grouped with anyone you've been grouped with before (including skipped groups) — if nobody new is free you keep waiting; a leftover waiting > 4s joins the newest active pair with no past partners of theirs (trio). Humans and bots are never paired together. Bots only pair with bots and their group auto-completes after a random 6–18s with an illustrated practice photo at `/shared/demo-photo.svg?shot=<groupId>`. Each completion has a distinct URL and uses the same links, feed, history, and gallery UI as a real photo. Practice images are static assets, not camera uploads or stored participant photos.
@@ -106,7 +106,7 @@ On a plain reconnect where the server returns `status:'unjoined'` (e.g. DO resta
 ## Display and host controls
 
 - `Group.emoji` is a legacy wire field for the pair badge. Both clients draw custom SVG badges from this value, rather than displaying emoji. A matching colour and badge identify the people having an icebreaker together.
-- On `/screen`, **Space** starts/ends a round, **R** twice within two seconds resets it, **M** toggles sound, and **F** toggles fullscreen. In development mode (`?dev=1` or a mock preview), **B** adds 40 bots; the hint and shortcut are disabled outside development mode.
+- On `/screen`, **Space** starts/ends a round, **R** twice within two seconds resets it, **Left / Right** shorten or lengthen the next round by 15 seconds while in the lobby, **M** toggles sound, and **F** toggles fullscreen. In development mode (`?dev=1` or a mock preview), **B** adds 40 bots; the hint and shortcut are disabled outside development mode.
 - The finale is one continuous show, so people walking around have time to turn and watch:
   1. The last five seconds count down large on screen, then a whistle blows and "Time's up!" lands with a short screen bump.
   2. The night's connections light up across the ice as a recap ("Nice to meet you." plus penguin and connection totals).
@@ -117,6 +117,7 @@ On a plain reconnect where the server returns `status:'unjoined'` (e.g. DO resta
 - Only players with at least one icebreaker (XP above zero) can take a podium spot, so an empty or idle room shows an empty floe.
 - Light generated music plays throughout: a bouncy waddle in the lobby, a hoppy marimba groove during the round, and a slow music box for the album. It sits out the finale until the winners are placed. Sound requires a host gesture and respects mute. Reset, the dev Replay and choosing Photos cancel pending animation and audio. Reduced-motion users get static lights and instant placement, without sweeps, jumps, screen bumps or confetti.
 - The persistent photo album opens nine seconds after the ceremony finishes (about 35 seconds after game over with three winners), or immediately with Photos. Albums with multiple pages cycle through all photos, eight per page, every eight seconds and wrap back to the beginning. Pause / Play controls automatic paging; focusing a photo, enlarging it, or hiding the tab also suspends paging. Reduced-motion users start with automatic paging off. There is no last-48-photo cutoff or timed fade. Click a photo to enlarge it, use the arrows to browse, and **Escape** to return. **G**, or the Photos / The huddle buttons, switches between the album and the penguins. Manually choosing The huddle cancels the pending automatic transition; an empty album stays on the podium until Photos is selected. Arrow keys page through the album. Host keyboard shortcuts are suppressed while a photo is enlarged.
+- The album has a Save all button (or **S**) that downloads one ZIP of every photo from the round to the host's computer. Files are numbered and named after the people in them; practice SVGs become JPEGs. It must be used before Reset.
 - While the room remains alive, reloading the screen reconstructs the album from its links rather than resetting the round. The phone's ended view also keeps its personal album and lets players enlarge photos. All participant photos still live only until reset or room restart/eviction; closing every client can allow the in-memory room to be discarded. This is not durable photo storage.
 - The camera requests the front-facing/selfie camera by default, including the file-capture hint; the browser/device makes the final choice. Flip still switches cameras.
 - Phone albums offer Save photo in the enlarged view and Save all photos below the last photo for the entire personal album. Images are prepared before tapping so supported phones can open the native file share sheet; choose Save Image(s) there. Websites cannot directly write to the phone's Photos library. Browsers without file sharing download a single image or one ZIP containing all images. Sharing, downloads, and cancellation do not add supplementary status text; failures still show an error with a retry action. Practice SVGs are converted to JPEG for saving. Save photos before the host resets the room; these controls are not a durable backup.

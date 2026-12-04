@@ -5,7 +5,10 @@ export type Accessory = 'scarf' | 'beanie' | 'bowtie' | 'glasses' | 'flower' | '
 export type Stage = 'egg' | 'cracked' | 'chick' | 'fluffy' | 'emperor'
 
 export const STAGE_XP: Record<Stage, number> = { egg: 0, cracked: 1, chick: 2, fluffy: 3, emperor: 5 }
-export const QUEST_MS = 90_000
+export const QUEST_MS = 5 * 60_000
+export const ROUND_MIN_MS = 30_000
+export const ROUND_MAX_MS = 15 * 60_000
+export const ROUND_STEP_MS = 15_000
 export const SKIP_AFTER_MS = 10_000
 export const TRIO_AFTER_MS = 4_000
 export const FEED_MAX = 30
@@ -49,6 +52,7 @@ export interface YouMsg {
 export interface WorldMsg {
   type: 'world'
   phase: Phase; endsAt: number | null; now: number
+  roundMs: number
   joinUrl: string
   players: PublicPlayer[]
   groups: Group[]
@@ -149,6 +153,7 @@ export interface GameOpts { now?: () => number; rng?: () => number }
 export class Game {
   phase: Phase = 'lobby'
   endsAt: number | null = null
+  roundMs = QUEST_MS
   players = new Map<string, Player>()
   groups = new Map<string, InternalGroup>()
   links: Link[] = []
@@ -253,7 +258,7 @@ export class Game {
     if (this.phase !== 'lobby') return
     const now = this.now()
     this.phase = 'quests'
-    this.endsAt = now + QUEST_MS
+    this.endsAt = now + this.roundMs
     for (const p of this.players.values()) {
       p.groupId = null
       p.queuedAt = p.online ? now : null
@@ -296,8 +301,19 @@ export class Game {
     }
   }
 
+  /** Round length can only change in the lobby; snapped to 15s steps between 30s and 15min. */
+  setRoundLength(ms: number): void {
+    if (this.phase !== 'lobby' || !Number.isFinite(ms)) return
+    const snapped = Math.round(ms / ROUND_STEP_MS) * ROUND_STEP_MS
+    const next = Math.max(ROUND_MIN_MS, Math.min(ROUND_MAX_MS, snapped))
+    if (next === this.roundMs) return
+    this.roundMs = next
+    this.worldDirty = true
+  }
+
   host(action: unknown, count?: unknown): void {
     if (action === 'start') this.start()
+    else if (action === 'duration') this.setRoundLength(Number(count))
     else if (action === 'end') this.end()
     else if (action === 'reset') this.reset()
     else if (action === 'bots') this.addBots(count === undefined ? 40 : Number(count))
@@ -482,7 +498,7 @@ export class Game {
 
   world(joinUrl: string): WorldMsg {
     return {
-      type: 'world', phase: this.phase, endsAt: this.endsAt, now: this.now(), joinUrl,
+      type: 'world', phase: this.phase, endsAt: this.endsAt, now: this.now(), roundMs: this.roundMs, joinUrl,
       players: [...this.players.values()].map(p => this.pub(p)),
       groups: [...this.groups.values()].map(g => this.pubGroup(g)),
       links: [...this.links],

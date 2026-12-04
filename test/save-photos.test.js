@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { preparePhotoFile, createPhotoZip } from '../public/phone/save-photos.js'
+import { preparePhotoFile, createPhotoZip } from '../public/shared/save-photos.js'
 
 afterEach(() => vi.unstubAllGlobals())
 
